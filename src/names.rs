@@ -53,7 +53,8 @@ impl LocalNames {
             if units.is_empty() {
                 continue;
             }
-            let found = run(Command::new("systemctl")
+            let found = run(Command::new("timeout")
+                .args(["5", "systemctl"])
                 .args(user.then_some("--user"))
                 .args(["show", "--property=Id,Description", "--"])
                 .args(units.iter().map(|u| format!("{u}.service"))));
@@ -64,13 +65,18 @@ impl LocalNames {
             }
         }
         if !containers.is_empty() {
-            let found = run(Command::new("docker").args(["ps", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}\t{{.Image}}"]));
+            let found = run(Command::new("timeout").args(["5", "docker", "ps", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}\t{{.Image}}"]));
             let mut found = parse_containers(&found);
             for id in containers {
                 let label = found.remove(&id).unwrap_or(Label { name: format!("container {id}"), what: String::new(), ..Default::default() });
                 self.asked.insert(format!("container:{id}"), label);
             }
         }
+    }
+
+    /// The image a container runs, by app id.
+    pub fn image(&self, id: &str) -> Option<String> {
+        image_of(self.asked.get(id).filter(|_| id.starts_with("container:"))?)
     }
 
     pub fn label(&self, app: &App) -> Label {
@@ -97,6 +103,7 @@ impl LocalNames {
 }
 
 /// Output of a helper command, empty when it is missing or fails: names are a nicety, not a requirement.
+/// Start it through `timeout`, because a stuck Docker daemon never answers.
 fn run(command: &mut Command) -> String {
     let output = command.stdin(Stdio::null()).stderr(Stdio::null()).output();
     output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
@@ -170,9 +177,15 @@ fn parse_containers(text: &str) -> HashMap<String, Label> {
         .filter_map(|line| {
             let mut columns = line.split('\t');
             let (id, name, image) = (columns.next()?, columns.next()?, columns.next()?);
-            Some((id.get(..12)?.to_string(), Label { name: name.into(), what: format!("Container running {image}"), ..Default::default() }))
+            Some((id.get(..12)?.to_string(), Label { name: name.into(), what: format!("{RUNNING}{image}"), ..Default::default() }))
         })
         .collect()
+}
+
+const RUNNING: &str = "Container running ";
+
+fn image_of(label: &Label) -> Option<String> {
+    label.what.strip_prefix(RUNNING).map(String::from)
 }
 
 #[cfg(test)]
@@ -235,6 +248,7 @@ mod tests {
         let units = parse_units("Id=redis-server.service\nDescription=Advanced key-value store\n\nId=x.service\nDescription=x.service\n");
         assert_eq!(units, HashMap::from([("redis-server".into(), "Advanced key-value store".into())]));
         let found = parse_containers("4d9a82ddc130ef977e86bd99\tshop-db-1\tpostgres:18-alpine\nbroken line\n");
+        assert_eq!(image_of(&found["4d9a82ddc130"]), Some("postgres:18-alpine".into()));
         assert_eq!(found["4d9a82ddc130"], Label { name: "shop-db-1".into(), what: "Container running postgres:18-alpine".into(), ..Default::default() });
     }
 }

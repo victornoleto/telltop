@@ -8,6 +8,7 @@ pub use draw::draw;
 pub use format::{clean, fit, size};
 pub use theme::Theme;
 
+use crate::ai::{Diagnosis, Suggestion};
 use crate::actions::{Me, Target, Verdict, verdict};
 use crate::collect::Snapshot;
 use crate::group::{App, Proc};
@@ -43,6 +44,7 @@ pub enum View {
     Detail,
     Help,
     Close(Closing),
+    Diagnosis(Diagnosing),
 }
 
 /// The dialog that closes a program or a single process.
@@ -54,7 +56,8 @@ pub struct Closing {
     pub on_close: String,
     pub verdict: Verdict,
     pub stage: Stage,
-    from_detail: bool,
+    /// Where Esc leads.
+    pub back: Box<View>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -66,12 +69,30 @@ pub enum Stage {
     Failed(String),
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Diagnosing {
+    id: u64,
+    pub answer: Answer,
+    /// The suggestion the keys act on.
+    pub picked: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    Off,
+    Waiting,
+    Ready(Diagnosis),
+    Failed(String),
+}
+
 /// What the main loop has to do after an input.
 #[derive(Debug, PartialEq)]
 pub enum Action {
     None,
     Quit,
     Signal { targets: Vec<Target>, force: bool },
+    /// Ask the AI, and give the answer to `diagnosed` with this number.
+    Diagnose(u64),
 }
 
 #[derive(Default)]
@@ -106,6 +127,10 @@ pub struct Ui {
     /// Short news for the user, and when it goes away.
     notice: Option<(String, Instant)>,
     me: Me,
+    /// False when no provider is configured.
+    pub ai: bool,
+    /// Numbers the questions, so that a late answer is told apart from the current one.
+    questions: u64,
 }
 
 impl Ui {
@@ -128,6 +153,8 @@ impl Ui {
             detail_pid: None,
             notice: None,
             me,
+            ai: false,
+            questions: 0,
         }
     }
 
@@ -161,7 +188,8 @@ impl Ui {
         let runs = |t: &&Target| self.reading.snapshot.procs.iter().any(|p| (p.pid, p.start) == (t.pid, t.start));
         let left: Vec<Target> = all.iter().filter(runs).copied().collect();
         if left.is_empty() {
-            self.notice = Some((format!("Closed {}", closing.name), now + NOTICE));
+            let news = format!("Closed {}", closing.name);
+            self.notify(news, now);
             self.leave_closing();
         } else if now - *since >= PATIENCE {
             closing.stage = Stage::Stubborn(left);
@@ -169,15 +197,15 @@ impl Ui {
     }
 
     fn leave_closing(&mut self) {
-        let View::Close(closing) = &self.view else { return };
-        self.view = if closing.from_detail { View::Detail } else { View::List };
+        if let View::Close(closing) = &self.view {
+            self.view = *closing.back.clone();
+        }
     }
 
     fn ask_to_close(&mut self) {
         let Some(app) = self.selected_app() else { return };
         let label = self.label(app);
-        let from_detail = self.view == View::Detail;
-        let pid = self.detail_pid.filter(|_| from_detail);
+        let pid = self.detail_pid.filter(|_| self.view == View::Detail);
         let verdict = verdict(app, pid, &self.reading.snapshot.procs, &label.name, self.me);
         let (name, size, on_close) = match pid {
             None => {
@@ -191,7 +219,8 @@ impl Ui {
                 (format!("process {pid}"), size, String::new())
             }
         };
-        self.view = View::Close(Closing { name, size, on_close, verdict, stage: Stage::Ask, from_detail });
+        let back = Box::new(self.view.clone());
+        self.view = View::Close(Closing { name, size, on_close, verdict, stage: Stage::Ask, back });
     }
 
     fn closing_key(&mut self, key: KeyEvent) -> Action {
@@ -242,9 +271,13 @@ impl Ui {
         self.selected = place
             .and_then(|at| before[at..].iter().chain(before[..at].iter().rev()).find(|id| self.rows.contains(id)).cloned())
             .or_else(|| self.rows.first().cloned());
-        if self.view == View::Detail && self.selected != selected {
+        if self.selected != selected {
             // The program on screen ended. Its neighbour's detail would look like the same page.
-            self.view = View::List;
+            match &mut self.view {
+                View::Detail => self.view = View::List,
+                View::Close(closing) if *closing.back == View::Detail => *closing.back = View::List,
+                _ => {}
+            }
         }
     }
 
@@ -276,6 +309,9 @@ impl Ui {
         if matches!(self.view, View::Close(_)) {
             return self.closing_key(key);
         }
+        if matches!(self.view, View::Diagnosis(_)) {
+            return self.diagnosis_key(key, now);
+        }
         let page = self.list_area.height.max(2) as isize - 1;
         match key.code {
             KeyCode::Char('q') => return Action::Quit,
@@ -296,6 +332,7 @@ impl Ui {
                 self.view = View::List;
                 self.typing = true;
             }
+            KeyCode::Char('a') if self.view != View::Help => return self.diagnose(),
             KeyCode::Char('k') if self.view != View::Help => self.ask_to_close(),
             KeyCode::Char('m') => self.sort_by(Sort::Memory, now),
             KeyCode::Char('c') => self.sort_by(Sort::Cpu, now),
@@ -343,7 +380,7 @@ impl Ui {
         match self.view {
             View::List => {}
             View::Detail => return self.step_process(by),
-            View::Help | View::Close(_) => return,
+            View::Help | View::Close(_) | View::Diagnosis(_) => return,
         }
         let Some(last) = self.rows.len().checked_sub(1) else { return };
         let at = self.selected.as_ref().and_then(|id| self.rows.iter().position(|row| row == id)).unwrap_or(0);
@@ -378,6 +415,55 @@ impl Ui {
         procs
     }
 
+    /// Starts a question, unless one is already waiting for its answer.
+    fn diagnose(&mut self) -> Action {
+        if matches!(&self.view, View::Diagnosis(Diagnosing { answer: Answer::Waiting, .. })) {
+            return Action::None;
+        }
+        self.questions += 1;
+        let answer = if self.ai { Answer::Waiting } else { Answer::Off };
+        self.view = View::Diagnosis(Diagnosing { id: self.questions, answer, picked: 0 });
+        if self.ai { Action::Diagnose(self.questions) } else { Action::None }
+    }
+
+    pub fn diagnosed(&mut self, id: u64, answer: Result<Diagnosis, String>) {
+        // The user may have left, or asked again since.
+        if let View::Diagnosis(diagnosing) = &mut self.view
+            && diagnosing.id == id
+        {
+            diagnosing.answer = answer.map_or_else(Answer::Failed, Answer::Ready);
+        }
+    }
+
+    fn diagnosis_key(&mut self, key: KeyEvent, now: Instant) -> Action {
+        let View::Diagnosis(diagnosing) = &mut self.view else { return Action::None };
+        let tips: &[Suggestion] = if let Answer::Ready(ready) = &diagnosing.answer { &ready.suggestions } else { &[] };
+        match key.code {
+            KeyCode::Up => diagnosing.picked = diagnosing.picked.saturating_sub(1),
+            KeyCode::Down => diagnosing.picked = (diagnosing.picked + 1).min(tips.len().saturating_sub(1)),
+            KeyCode::Enter | KeyCode::Char('k') => {
+                let Some(id) = tips.get(diagnosing.picked).map(|tip| tip.app_id.clone()) else { return Action::None };
+                if self.app(&id).is_none() {
+                    return Action::None;
+                }
+                // A filter could hide the program, and what is hidden cannot stay selected.
+                self.clear_filter();
+                self.rearrange(now);
+                self.select(id, now);
+                if key.code == KeyCode::Enter { self.open() } else { self.ask_to_close() }
+            }
+            KeyCode::Char('a') => return self.diagnose(),
+            KeyCode::Char('q') => return Action::Quit,
+            KeyCode::Esc => self.view = View::List,
+            _ => {}
+        }
+        Action::None
+    }
+
+    pub fn notify(&mut self, text: String, now: Instant) {
+        self.notice = Some((text, now + NOTICE));
+    }
+
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_ref().map(|(text, _)| text.as_str())
     }
@@ -400,7 +486,7 @@ impl Ui {
         self.labels.get(&app.id).cloned().unwrap_or_else(|| {
             // Shown for a moment at start-up, while names are being looked up.
             let name = app.id.split_once(':').map_or(app.id.as_str(), |(_, name)| name);
-            Label { name: name.into(), what: String::new(), ..Default::default() }
+            Label { name: clean(name), ..Default::default() }
         })
     }
 }
@@ -408,6 +494,7 @@ impl Ui {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::ai::Advice;
     use crate::group::{Kind, Part};
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -703,5 +790,144 @@ pub mod tests {
         press(&mut ui, KeyCode::Down, now);
         press(&mut ui, KeyCode::Up, now);
         assert_eq!(ui.detail_pid, None, "up from the first process is the program again");
+    }
+
+    fn tip(id: &str, advice: Advice, why: &str) -> Suggestion {
+        Suggestion { app_id: id.into(), advice, why: why.into() }
+    }
+    fn diagnosed(apps: Vec<App>, tips: Vec<Suggestion>) -> (Ui, Instant) {
+        let (mut ui, now) = started(apps);
+        ui.ai = true;
+        let Action::Diagnose(id) = press(&mut ui, KeyCode::Char('a'), now) else { panic!("no question") };
+        ui.diagnosed(id, Ok(Diagnosis { summary: "All is well.".into(), suggestions: tips }));
+        (ui, now)
+    }
+
+    #[test]
+    fn a_suggestion_only_opens_the_close_dialog() {
+        let apps = || vec![app("program:a", 300, 0.0), app("program:b", 200, 0.0)];
+        let (mut ui, now) = diagnosed(apps(), vec![tip("program:a", Advice::Keep, "x"), tip("program:b", Advice::Close, "y")]);
+        ui.filter = "zzz".into();
+        press(&mut ui, KeyCode::Down, now);
+        press(&mut ui, KeyCode::Down, now);
+        assert_eq!(press(&mut ui, KeyCode::Char('k'), now), Action::None, "nothing is closed without the dialog");
+        let View::Close(closing) = &ui.view else { panic!("{:?}", ui.view) };
+        assert_eq!(closing.name, "b");
+        press(&mut ui, KeyCode::Esc, now);
+        assert!(matches!(ui.view, View::Diagnosis(_)), "back to the other suggestions");
+        press(&mut ui, KeyCode::Enter, now);
+        assert_eq!((&ui.view, ui.selected.as_deref()), (&View::Detail, Some("program:b")));
+        ui.update(reading(apps()), now);
+        assert_eq!((&ui.view, ui.selected.as_deref()), (&View::Detail, Some("program:b")), "a filter does not hide it");
+    }
+
+    #[test]
+    fn a_suggestion_for_a_program_that_ended_does_nothing() {
+        let (mut ui, now) = diagnosed(vec![app("program:a", 300, 0.0), app("program:b", 9, 0.0)], vec![tip("program:b", Advice::Close, "y")]);
+        ui.update(reading(vec![app("program:a", 300, 0.0)]), now);
+        press(&mut ui, KeyCode::Char('k'), now);
+        press(&mut ui, KeyCode::Enter, now);
+        assert!(matches!(ui.view, View::Diagnosis(_)));
+        assert!(screen(&mut ui, 80, 24).contains("already closed"));
+    }
+
+    #[test]
+    fn an_answer_that_arrives_after_leaving_is_dropped() {
+        let (mut ui, now) = started(vec![app("program:a", 300, 0.0)]);
+        ui.ai = true;
+        let Action::Diagnose(first) = press(&mut ui, KeyCode::Char('a'), now) else { panic!() };
+        assert_eq!(press(&mut ui, KeyCode::Char('a'), now), Action::None, "one question at a time");
+        press(&mut ui, KeyCode::Esc, now);
+        ui.diagnosed(first, Err("late".into()));
+        assert_eq!(ui.view, View::List);
+        let Action::Diagnose(second) = press(&mut ui, KeyCode::Char('a'), now) else { panic!() };
+        ui.diagnosed(first, Err("late".into()));
+        assert!(!screen(&mut ui, 80, 24).contains("late"));
+        ui.diagnosed(second, Err("limit reached".into()));
+        assert!(screen(&mut ui, 80, 24).contains("limit reached"));
+        assert!(matches!(press(&mut ui, KeyCode::Char('a'), now), Action::Diagnose(_)), "can try again");
+    }
+
+    #[test]
+    fn without_ai_the_key_says_how_to_turn_it_on() {
+        let (mut ui, now) = started(vec![app("program:a", 300, 0.0)]);
+        assert_eq!(press(&mut ui, KeyCode::Char('a'), now), Action::None);
+        let text = screen(&mut ui, 80, 24);
+        assert!(text.contains("AI is off") && text.contains("config.toml"), "{text}");
+    }
+
+    #[test]
+    fn a_long_diagnosis_keeps_the_picked_suggestion_on_screen() {
+        let ids = ["program:a", "program:b", "program:c"];
+        let tips = ids.iter().map(|id| tip(id, Advice::Close, &format!("{} END{id}", "word ".repeat(30)))).collect();
+        let (mut ui, now) = diagnosed(ids.iter().map(|id| app(id, 300, 0.0)).collect(), tips);
+        ui.view = match ui.view {
+            View::Diagnosis(mut d) => {
+                let Answer::Ready(ready) = &mut d.answer else { panic!() };
+                ready.summary = "sentence ".repeat(45);
+                View::Diagnosis(d)
+            }
+            other => other,
+        };
+        press(&mut ui, KeyCode::Down, now);
+        press(&mut ui, KeyCode::Down, now);
+        let text = screen(&mut ui, 60, 16);
+        assert!(text.contains("ENDprogram:c") && text.contains("▸"), "{text}");
+    }
+
+    #[test]
+    fn hostile_text_does_not_reach_the_screen() {
+        let mut evil = app("program:a", 300, 0.0);
+        evil.id = "program:a\u{1b}[2J\u{202e}b".into();
+        let (mut ui, now) = started(vec![evil]);
+        let mut r = Snapshot { procs: vec![Proc { pid: 1, args: vec!["x\u{1b}]0;t\u{202e}".into()], ..Default::default() }], ..Default::default() };
+        r.mem_total = 32 * GB;
+        ui.update(Arc::new(Reading { snapshot: r, apps: ui.reading.apps.clone() }), now);
+        press(&mut ui, KeyCode::Enter, now);
+        let text = screen(&mut ui, 80, 24);
+        assert!(!text.contains('\u{1b}') && !text.contains('\u{202e}'), "{text:?}");
+    }
+
+    #[test]
+    fn the_most_useful_keys_fit_every_width_and_news_takes_the_room_left() {
+        let (mut ui, now) = started(vec![app("program:a", 300, 0.0)]);
+        for width in [60, 80, 120] {
+            let text = screen(&mut ui, width, 24);
+            let last = text.trim_end().lines().last().unwrap().to_string();
+            for key in ["Enter details", "a diagnose", "k close", "? help"] {
+                assert!(last.contains(key), "{key} at {width}: {last}");
+            }
+        }
+        ui.notify("AI: the weekly limit was reached".into(), now);
+        assert!(screen(&mut ui, 80, 24).contains("AI: the weekly limit was reached"));
+    }
+
+    #[test]
+    fn closing_a_program_from_its_detail_ends_on_the_list() {
+        let mut a = app("program:a", 300, 0.0);
+        (a.pids, a.roots) = (vec![50], vec![50]);
+        let (mut ui, now) = started(vec![a, app("program:b", 200, 0.0)]);
+        let mut r = Snapshot { procs: vec![Proc { pid: 50, start: 7, uid: 1000, comm: "a".into(), ..Default::default() }], ..Default::default() };
+        r.mem_total = 32 * GB;
+        ui.update(Arc::new(Reading { snapshot: r, apps: ui.reading.apps.clone() }), now);
+        press(&mut ui, KeyCode::Enter, now);
+        press(&mut ui, KeyCode::Char('k'), now);
+        let Action::Signal { .. } = press(&mut ui, KeyCode::Char('y'), now) else { panic!("{:?}", ui.view) };
+        ui.signalled(Ok(1), now);
+        ui.update(reading(vec![app("program:b", 200, 0.0)]), now);
+        assert_eq!(ui.view, View::List, "not on the detail of a neighbour");
+        assert_eq!(ui.notice(), Some("Closed a"));
+    }
+
+    #[test]
+    fn an_explained_part_says_what_it_is() {
+        let mut a = app("program:a", 300, 0.0);
+        let part = |key: &str| Part { key: key.into(), pids: vec![1], cpu: 0.0, mem: 9 };
+        a.parts = vec![part("extension:x.pylance"), part("main")];
+        let (mut ui, now) = started(vec![a]);
+        let label = Label { name: "Pylance".into(), what: "Python support in the editor.".into(), ..Default::default() };
+        ui.labels.insert("program:a/extension:x.pylance".into(), label);
+        press(&mut ui, KeyCode::Enter, now);
+        assert!(screen(&mut ui, 80, 24).contains("Python support in the editor."));
     }
 }

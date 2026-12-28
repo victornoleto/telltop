@@ -85,10 +85,12 @@ pub fn create(file: &Path, provider: Provider, language: &str) -> Result<(), Str
         Provider::CodexCli => ("codex-cli", "# model = \"\"   # the default of the Codex CLI when absent"),
         Provider::Anthropic => ("anthropic", "model = \"claude-haiku-5-5\""),
     };
+    // Quoted by the library, because the language is typed by hand.
+    let language = toml::Value::from(language);
     let text = format!(
         r#"# telltop configuration
 
-language = "{language}"   # language of the explanations
+language = {language}   # language of the explanations
 refresh_ms = 2000
 
 [ai]
@@ -158,6 +160,9 @@ mod tests {
             let config = load(&file).unwrap().unwrap();
             assert_eq!((config.ai.provider, config.language.as_str()), (provider, "pt-BR"));
         }
+        let file = file("odd-language");
+        create(&file, Provider::Off, "a\"\nb").unwrap();
+        assert_eq!(load(&file).unwrap().unwrap().language, "a\"\nb", "typed text cannot break the file");
     }
 
     #[test]

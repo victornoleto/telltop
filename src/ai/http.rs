@@ -1,6 +1,6 @@
 //! Models reached with an API key.
 
-use super::{one_line, parse_json};
+use super::{Request, SYSTEM, one_line, parse_json};
 use anthropic::types::messages::{EffortLevel, JsonOutputFormat, MessageCreateParams, MessageParam, OutputConfig, StopReason};
 use anthropic::{CallError, ClientBuilder};
 use serde_json::{Value, json};
@@ -17,9 +17,7 @@ pub fn anthropic(
     key: Option<&str>,
     base_url: Option<&str>,
     model: &str,
-    system: &str,
-    prompt: &str,
-    schema: &Value,
+    request: &Request,
     timeout: Duration,
 ) -> Result<Value, String> {
     let mut builder = match key {
@@ -31,8 +29,8 @@ pub fn anthropic(
     }
     block_on(async {
         let client = builder.timeout(timeout).max_retries(1).build().map_err(|e| one_line(&e.to_string()))?;
-        let output = OutputConfig::new().effort(EffortLevel::Low).format(JsonOutputFormat::new(schema.clone()));
-        let params = MessageCreateParams::new(model, [MessageParam::user(prompt)], MAX_TOKENS).system(system).output_config(output);
+        let output = OutputConfig::new().effort(EffortLevel::Low).format(JsonOutputFormat::new(request.schema.clone()));
+        let params = MessageCreateParams::new(model, [MessageParam::user(request.prompt)], MAX_TOKENS).system(SYSTEM).output_config(output);
         let message = client.messages().create(params).await.map_err(|error| match error {
             CallError::Timeout(_) => "the Claude API took too long to answer".into(),
             CallError::Connection(_) => "could not connect to the Claude API".into(),
@@ -52,23 +50,22 @@ pub fn openai_compatible(
     key: Option<&str>,
     base_url: &str,
     model: &str,
-    system: &str,
-    prompt: &str,
-    schema: &Value,
+    request: &Request,
     timeout: Duration,
 ) -> Result<Value, String> {
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let body = |prompt: &str| {
-        json!({"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]})
+        json!({"model": model, "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]})
     };
+    let Request { prompt, schema, .. } = request;
     block_on(async {
         let client = reqwest::Client::builder().timeout(timeout).build().map_err(|e| one_line(&e.to_string()))?;
         let post = async |body: Value| {
-            let mut request = client.post(&url).json(&body);
+            let mut post = client.post(&url).json(&body);
             if let Some(key) = key {
-                request = request.bearer_auth(key);
+                post = post.bearer_auth(key);
             }
-            let response = request.send().await.map_err(|error| match error {
+            let response = post.send().await.map_err(|error| match error {
                 e if e.is_timeout() => "the AI server took too long to answer".to_string(),
                 e if e.is_connect() => format!("could not connect to {base_url}"),
                 e => one_line(&hide(&e.without_url().to_string(), key)),
@@ -136,12 +133,15 @@ mod tests {
     fn schema() -> Value {
         json!({"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": false})
     }
+    fn asking<'a>(prompt: &'a str, schema: &'a Value) -> Request<'a> {
+        Request { prompt, schema, language: "en" }
+    }
     const LIMIT: Duration = Duration::from_secs(5);
 
     #[test]
     fn openai_compatible_sends_key_model_and_schema() {
         let (url, seen) = server(vec![(200, json!({"choices": [{"message": {"content": "{\"ok\":true}"}}]}))]);
-        assert_eq!(openai_compatible(Some("sk-1"), &format!("{url}/v1/"), "some/model", "SYS", "hello", &schema(), LIMIT), Ok(json!({"ok": true})));
+        assert_eq!(openai_compatible(Some("sk-1"), &format!("{url}/v1/"), "some/model", &asking("hello", &schema()), LIMIT), Ok(json!({"ok": true})));
         let request = &seen.join().unwrap()[0];
         assert!(request.starts_with("POST /v1/chat/completions "), "{request}");
         assert!(request.to_lowercase().contains("authorization: bearer sk-1"));
@@ -157,7 +157,7 @@ mod tests {
             (400, json!({"error": {"message": "response_format is not supported"}})),
             (200, json!({"choices": [{"message": {"content": fenced}}]})),
         ]);
-        assert_eq!(openai_compatible(None, &url, "m", "s", "p", &schema(), LIMIT), Ok(json!({"ok": true})));
+        assert_eq!(openai_compatible(None, &url, "m", &asking("p", &schema()), LIMIT), Ok(json!({"ok": true})));
         let requests = seen.join().unwrap();
         assert!(!requests[1].contains("response_format"));
         assert!(requests[1].contains("additionalProperties"), "the schema moves into the text");
@@ -167,9 +167,9 @@ mod tests {
     #[test]
     fn openai_compatible_errors_are_readable_and_hide_the_key() {
         let (url, _seen) = server(vec![(401, json!({"error": {"message": "Incorrect API key provided: sk-1234567890"}}))]);
-        let error = openai_compatible(Some("sk-1234567890"), &url, "m", "s", "p", &schema(), LIMIT).unwrap_err();
+        let error = openai_compatible(Some("sk-1234567890"), &url, "m", &asking("p", &schema()), LIMIT).unwrap_err();
         assert!(error.contains("401") && error.contains("Incorrect API key") && !error.contains("sk-1234567890"), "{error}");
-        let error = openai_compatible(None, "http://127.0.0.1:1", "m", "s", "p", &schema(), LIMIT).unwrap_err();
+        let error = openai_compatible(None, "http://127.0.0.1:1", "m", &asking("p", &schema()), LIMIT).unwrap_err();
         assert!(error.contains("could not connect"), "{error}");
     }
 
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn anthropic_sends_schema_and_reads_the_answer() {
         let (url, seen) = server(vec![(200, message("end_turn", "{\"ok\":true}"))]);
-        assert_eq!(anthropic(Some("sk-1"), Some(&url), "claude-haiku-5-5", "SYS", "hello", &schema(), LIMIT), Ok(json!({"ok": true})));
+        assert_eq!(anthropic(Some("sk-1"), Some(&url), "claude-haiku-5-5", &asking("hello", &schema()), LIMIT), Ok(json!({"ok": true})));
         let request = &seen.join().unwrap()[0];
         assert!(request.starts_with("POST /v1/messages "), "{request}");
         let body: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
@@ -192,9 +192,9 @@ mod tests {
     #[test]
     fn anthropic_refusals_and_errors_are_not_answers() {
         let (url, _seen) = server(vec![(200, message("refusal", ""))]);
-        assert!(anthropic(Some("k"), Some(&url), "m", "s", "p", &schema(), LIMIT).unwrap_err().contains("declined"));
+        assert!(anthropic(Some("k"), Some(&url), "m", &asking("p", &schema()), LIMIT).unwrap_err().contains("declined"));
         let body = json!({"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}});
         let (url, _seen) = server(vec![(401, body)]);
-        assert!(anthropic(Some("k"), Some(&url), "m", "s", "p", &schema(), LIMIT).unwrap_err().contains("401"));
+        assert!(anthropic(Some("k"), Some(&url), "m", &asking("p", &schema()), LIMIT).unwrap_err().contains("401"));
     }
 }

@@ -1,7 +1,8 @@
 //! Draws the state in `mod.rs`. Layout rules are in DESIGN.md.
 
-use super::format::{fit, graph, size, speed};
-use super::{Closing, Sort, Stage, Theme, Ui, View};
+use super::format::{clean, fit, graph, size, speed};
+use super::{Answer, Closing, Diagnosing, Sort, Stage, Theme, Ui, View};
+use crate::ai::Advice;
 use crate::actions::Verdict;
 use crate::group::{App, Kind, Weight};
 use ratatui::Frame;
@@ -9,6 +10,7 @@ use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
+use std::ops::Range;
 
 const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 16;
@@ -35,7 +37,10 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
     memory_card(frame, mem, ui, theme);
     disk_card(frame, disk, ui, theme);
 
-    let in_detail = matches!(&ui.view, View::Detail | View::Close(Closing { from_detail: true, .. }));
+    let in_detail = match &ui.view {
+        View::Close(closing) => *closing.back == View::Detail,
+        view => *view == View::Detail,
+    };
     if in_detail && ui.selected_app().is_some() {
         detail(frame, main, ui, theme, true);
     } else if area.width >= WIDE {
@@ -48,6 +53,7 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
     match &ui.view {
         View::Help => help(frame, area, theme),
         View::Close(closing) => close_dialog(frame, area, closing, theme),
+        View::Diagnosis(diagnosing) => diagnosis(frame, area, diagnosing, ui, theme),
         View::List | View::Detail => {}
     }
 }
@@ -186,6 +192,12 @@ fn keys(pairs: &[(&'static str, &'static str)], theme: &Theme) -> Line<'static> 
     Line::from(spans)
 }
 
+/// As many as fit, so put the ones people need most first.
+fn keys_within(width: usize, pairs: &[(&'static str, &'static str)], theme: &Theme) -> Line<'static> {
+    let fit = (1..=pairs.len()).rev().find(|n| keys(&pairs[..*n], theme).width() <= width).unwrap_or(0);
+    keys(&pairs[..fit], theme)
+}
+
 struct Columns {
     name: usize,
     what: usize,
@@ -214,14 +226,18 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
     } else {
         title.push(Span::raw(format!(" {total} programs by {by} ")));
     }
+    let room = area.width as usize - 2;
     let hints = if ui.typing {
         keys(&[("Enter", "keep"), ("Esc", "clear")], theme)
     } else {
-        keys(&[("Enter", "details"), ("k", "close"), ("/", "filter"), ("m", "memory"), ("c", "CPU"), ("?", "help"), ("q", "quit")], theme)
+        let all = [("Enter", "details"), ("a", "diagnose"), ("k", "close"), ("?", "help"), ("/", "filter"), ("m/c", "sort"), ("q", "quit")];
+        keys_within(room, &all, theme)
     };
+    let title = Line::from(title);
+    let room = room.saturating_sub(title.width() + 3);
     let mut block = card(title, theme).title_bottom(hints);
     if let Some(notice) = ui.notice() {
-        block = block.title(Line::from(format!(" {} ", fit(notice, area.width as usize / 3))).right_aligned());
+        block = block.title(Line::from(format!(" {} ", fit(notice, room))).right_aligned());
     }
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
@@ -418,6 +434,9 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
             let share = 100.0 * part.mem as f64 / total as f64;
             let [on, off] = meter(share, bar, theme.accent(), theme);
             lines.push(Line::from(vec![Span::raw(text + &pad), on, off, Span::raw(format!("  {}", numbers(part.mem, part.cpu)))]));
+            if let Some(label) = ui.labels.get(&format!("{}/{}", app.id, part.key)) {
+                lines.push(Line::styled(fit(&format!("  {}", label.what), width), theme.dim()));
+            }
         }
     }
 
@@ -427,7 +446,7 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
     // Only worth a column when there are parts to tell apart.
     let part_width = if app.parts.len() > 1 { (width / 4).min(24) } else { 0 };
     for p in ui.processes(app) {
-        let command = if p.args.is_empty() { p.comm.clone() } else { p.args.join(" ") };
+        let command = clean(&if p.args.is_empty() { p.comm.clone() } else { p.args.join(" ") });
         let mut spans = vec![Span::raw(format!("{:>7}  {}  ", p.pid, numbers(p.mem, p.cpu)))];
         let mut used = numbers_width + 11;
         if let Some(part) = app.parts.iter().find(|part| part_width > 0 && part.pids.contains(&p.pid)) {
@@ -448,16 +467,26 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
     (lines, picked)
 }
 
-fn popup(frame: &mut Frame, area: Rect, title: impl Into<String>, lines: Vec<Line<'static>>, hints: Line<'static>, theme: &Theme) {
+/// `keep` is a range of lines that has to be on screen when not everything fits.
+fn popup(
+    frame: &mut Frame,
+    area: Rect,
+    title: impl Into<String>,
+    lines: Vec<Line<'static>>,
+    hints: Line<'static>,
+    keep: Range<usize>,
+    theme: &Theme,
+) {
     let title = title.into();
     let width = lines.iter().map(Line::width).chain([hints.width(), Span::raw(&title).width()]).max().unwrap_or(0) as u16 + 4;
     let height = lines.len() as u16 + 2;
     let area = area.centered(Constraint::Length(width.min(area.width)), Constraint::Length(height.min(area.height)));
     let block = card(Span::styled(title, theme.title()), theme).border_style(theme.accent()).title_bottom(hints);
     let inner = block.inner(area).inner(Margin::new(1, 0));
+    let scroll = keep.end.saturating_sub(inner.height as usize).min(keep.start);
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
-    frame.render_widget(Paragraph::new(lines), inner);
+    frame.render_widget(Paragraph::new(lines).scroll((scroll as u16, 0)), inner);
 }
 
 fn close_dialog(frame: &mut Frame, area: Rect, closing: &Closing, theme: &Theme) {
@@ -500,13 +529,57 @@ fn close_dialog(frame: &mut Frame, area: Rect, closing: &Closing, theme: &Theme)
             keys(&[("Esc", "back")], theme)
         }
     };
-    popup(frame, area, format!(" Close {}? ", fit(&closing.name, width.saturating_sub(10))), lines, hints, theme);
+    popup(frame, area, format!(" Close {}? ", fit(&closing.name, width.saturating_sub(10))), lines, hints, 0..0, theme);
+}
+
+fn diagnosis(frame: &mut Frame, area: Rect, diagnosing: &Diagnosing, ui: &Ui, theme: &Theme) {
+    let width = (area.width as usize).saturating_sub(8).min(72);
+    let text = |text: &str| wrap(text, width).into_iter().map(Line::from).collect::<Vec<_>>();
+    let mut keep = 0..0;
+    let (lines, hints) = match &diagnosing.answer {
+        Answer::Off => {
+            let mut lines = text("AI is off. To turn it on, choose a provider in this file and start telltop again:");
+            lines.push(Line::styled("  ~/.config/telltop/config.toml", theme.title()));
+            (lines, keys(&[("Esc", "back")], theme))
+        }
+        Answer::Waiting => (text("Looking at the heaviest programs…"), keys(&[("Esc", "cancel")], theme)),
+        Answer::Failed(why) => (text(&format!("No answer: {why}.")), keys(&[("a", "try again"), ("Esc", "back")], theme)),
+        Answer::Ready(ready) => {
+            let mut lines = text(&ready.summary);
+            for (i, tip) in ready.suggestions.iter().enumerate() {
+                lines.push(Line::default());
+                let start = lines.len();
+                let picked = i == diagnosing.picked;
+                let advice = match tip.advice {
+                    Advice::Close => "Close",
+                    Advice::Restart => "Restart",
+                    Advice::Keep => "Keep",
+                };
+                let app = ui.app(&tip.app_id);
+                let name = app.map_or_else(|| "already closed".into(), |app| format!("{}  {}", ui.label(app).name, size(app.mem)));
+                let head = fit(&format!("{} {advice:<8} {name}", if picked { "▸" } else { " " }), width);
+                lines.push(Line::styled(head, if picked { theme.selected() } else { theme.title() }));
+                lines.extend(wrap(&tip.why, width - 2).into_iter().map(|l| Line::from(format!("  {l}"))));
+                if picked {
+                    keep = start..lines.len();
+                }
+            }
+            let hints: &[_] = if ready.suggestions.is_empty() {
+                &[("a", "ask again"), ("Esc", "back")]
+            } else {
+                &[("↑↓", "pick"), ("Enter", "details"), ("k", "close it"), ("a", "ask again"), ("Esc", "back")]
+            };
+            (lines, keys(hints, theme))
+        }
+    };
+    popup(frame, area, " How the machine is doing ", lines, hints, keep, theme);
 }
 
 fn help(frame: &mut Frame, area: Rect, theme: &Theme) {
     let rows = [
         ("↑ ↓", "move, also PgUp PgDn Home End and the wheel"),
         ("Enter", "open the program: what is inside, and its processes"),
+        ("a", "ask the AI how the machine is doing"),
         ("k", "close the program, or the process picked in the detail"),
         ("/", "filter by name or explanation"),
         ("m  c", "sort by memory or by CPU"),
@@ -522,5 +595,5 @@ fn help(frame: &mut Frame, area: Rect, theme: &Theme) {
         .iter()
         .map(|(key, what)| Line::from(vec![Span::styled(format!("{key:<8}"), theme.key()), Span::raw(*what)]))
         .collect();
-    popup(frame, area, " Help ", lines, keys(&[("Esc", "close")], theme), theme);
+    popup(frame, area, " Help ", lines, keys(&[("Esc", "close")], theme), 0..0, theme);
 }

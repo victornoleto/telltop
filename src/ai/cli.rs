@@ -1,8 +1,8 @@
 //! Models reached through a command line tool the user already signed in to.
 
-use super::{UNREADABLE, one_line, parse_json};
-use rustix::process::{Pid, Signal, kill_process_group};
-use serde_json::Value;
+use super::{Request, SYSTEM, UNREADABLE, one_line, parse_json};
+use rustix::process::{Pid, Signal, kill_process_group, set_parent_process_death_signal};
+use serde_json::{Value, json};
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::CommandExt;
@@ -13,12 +13,14 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Runs Claude Code without tools, settings or saved session: it only turns text into text.
-pub fn claude(program: &str, model: &str, system: &str, prompt: &str, schema: &Value, dir: &Path, timeout: Duration) -> Result<Value, String> {
+pub fn claude(program: &str, model: &str, request: &Request, dir: &Path, timeout: Duration) -> Result<Value, String> {
     let mut command = Command::new(program);
     command
         .args(["-p", "--safe-mode", "--tools", "", "--no-session-persistence", "--output-format", "json"])
-        .args(["--model", model, "--effort", "low", "--system-prompt", system, "--json-schema", &schema.to_string()]);
-    let done = run(&mut command, prompt, dir, timeout)?;
+        .args(["--model", model, "--effort", "low", "--system-prompt", SYSTEM, "--json-schema", &request.schema.to_string()])
+        // The user's own language setting would win over the prompt.
+        .args(["--settings", &json!({"language": request.language}).to_string()]);
+    let done = run(&mut command, request.prompt, dir, timeout)?;
     let Ok(answer) = serde_json::from_str::<Value>(&done.stdout) else { return Err(done.complaint()) };
     if answer["is_error"].as_bool() == Some(true) {
         return Err(one_line(answer["result"].as_str().unwrap_or("Claude Code reported an error")));
@@ -30,10 +32,10 @@ pub fn claude(program: &str, model: &str, system: &str, prompt: &str, schema: &V
 }
 
 /// Runs `codex exec` in a read-only sandbox. It takes the schema and leaves the answer in files.
-pub fn codex(program: &str, model: Option<&str>, prompt: &str, schema: &Value, dir: &Path, timeout: Duration) -> Result<Value, String> {
+pub fn codex(program: &str, model: Option<&str>, request: &Request, dir: &Path, timeout: Duration) -> Result<Value, String> {
     let file = |name: &str| dir.join(format!("codex-{}-{name}.json", std::process::id()));
     let (schema_file, answer_file) = (file("schema"), file("answer"));
-    fs::create_dir_all(dir).and_then(|()| fs::write(&schema_file, schema.to_string())).map_err(|e| format!("{}: {e}", dir.display()))?;
+    fs::create_dir_all(dir).and_then(|()| fs::write(&schema_file, request.schema.to_string())).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut command = Command::new(program);
     command
         .args(["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never"])
@@ -43,7 +45,7 @@ pub fn codex(program: &str, model: Option<&str>, prompt: &str, schema: &Value, d
         .arg("-o")
         .arg(&answer_file)
         .arg("-");
-    let done = run(&mut command, prompt, dir, timeout);
+    let done = run(&mut command, &format!("{SYSTEM}\n\n{}", request.prompt), dir, timeout);
     let answer = fs::read_to_string(&answer_file).unwrap_or_default();
     _ = fs::remove_file(&schema_file);
     _ = fs::remove_file(&answer_file);
@@ -72,7 +74,7 @@ fn run(command: &mut Command, input: &str, dir: &Path, timeout: Duration) -> Res
     let program = command.get_program().to_string_lossy().into_owned();
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // Its own folder, so that no project instructions are picked up, and its own group, so that children end with it.
-    let child = command.current_dir(dir).process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let child = end_with_us(command).current_dir(dir).process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let mut child = child.map_err(|e| match e.kind() {
         ErrorKind::NotFound => format!("{program} was not found"),
         _ => format!("{program}: {e}"),
@@ -103,6 +105,13 @@ fn run(command: &mut Command, input: &str, dir: &Path, timeout: Duration) -> Res
     Ok(Done { ok: status.success(), stdout: text(stdout), stderr: text(stderr) })
 }
 
+/// Quitting in the middle of a question must not leave the tool working, and spending, on its own.
+fn end_with_us(command: &mut Command) -> &mut Command {
+    let on_start = || Ok(set_parent_process_death_signal(Some(Signal::TERM))?);
+    // SAFETY: one system call, without memory allocation or locks, which is what may run between fork and exec.
+    unsafe { command.pre_exec(on_start) }
+}
+
 fn collect(mut pipe: impl Read + Send + 'static) -> Receiver<String> {
     let (tx, rx) = channel();
     thread::spawn(move || {
@@ -116,7 +125,6 @@ fn collect(mut pipe: impl Read + Send + 'static) -> Receiver<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use std::time::Instant;
@@ -132,7 +140,11 @@ mod tests {
     }
     fn ask(name: &str, script: &str) -> Result<Value, String> {
         let tool = tool(name, script);
-        claude(tool.to_str().unwrap(), "some-model", "SYS", "the prompt", &json!({"type": "object"}), &work(), Duration::from_secs(5))
+        let request = Request { prompt: "the prompt", schema: &json!({"type": "object"}), language: "de" };
+        claude(tool.to_str().unwrap(), "some-model", &request, &work(), Duration::from_secs(5))
+    }
+    fn any(schema: &Value) -> Request<'_> {
+        Request { prompt: "p", schema, language: "en" }
     }
     fn work() -> PathBuf {
         std::env::temp_dir().join(format!("telltop-cli-{}-work", std::process::id()))
@@ -153,6 +165,12 @@ mod tests {
     }
 
     #[test]
+    fn the_language_asked_for_wins_over_the_users_own_setting() {
+        let script = r#"cat >/dev/null; while [[ $1 != --settings ]]; do shift; done; printf '{"structured_output":%s}' "$2""#;
+        assert_eq!(ask("language", script), Ok(json!({"language": "de"})));
+    }
+
+    #[test]
     fn failures_become_one_readable_line() {
         let limit = ask("limit", r#"cat >/dev/null; echo '{"is_error":true,"result":"You have hit your limit\nresets 5pm"}'; exit 1"#);
         assert_eq!(limit, Err("You have hit your limit resets 5pm".into()));
@@ -160,7 +178,7 @@ mod tests {
         assert_eq!(noise, Err("please run /login".into()));
         let empty = ask("empty", r#"cat >/dev/null; echo '{"is_error":false,"result":"Sure, here it is"}'"#);
         assert!(empty.unwrap_err().contains("no answer in the expected format"));
-        let missing = claude("/nonexistent/claude", "m", "s", "p", &json!({}), &work(), Duration::from_secs(1));
+        let missing = claude("/nonexistent/claude", "m", &any(&json!({})), &work(), Duration::from_secs(1));
         assert!(missing.unwrap_err().contains("not found"));
     }
 
@@ -169,7 +187,7 @@ mod tests {
         let marker = format!("30.{}", std::process::id());
         let tool = tool("hang", &format!("sleep {marker} & sleep {marker}"));
         let start = Instant::now();
-        let answer = claude(tool.to_str().unwrap(), "m", "s", "p", &json!({}), &work(), Duration::from_millis(300));
+        let answer = claude(tool.to_str().unwrap(), "m", &any(&json!({})), &work(), Duration::from_millis(300));
         assert!(answer.unwrap_err().contains("took too long"));
         assert!(start.elapsed() < Duration::from_secs(3));
         std::thread::sleep(Duration::from_millis(100));
@@ -180,11 +198,23 @@ mod tests {
     #[test]
     fn codex_answer_comes_from_the_output_file() {
         let script = r#"while [[ $# -gt 0 ]]; do case $1 in -o) out=$2; shift;; --output-schema) schema=$2; shift;; esac; shift; done
-            [[ $(cat "$schema") == '{"type":"object"}' ]] || exit 3; echo "log line"; printf '{"got":"%s"}' "$(cat)" > "$out""#;
+            [[ $(cat "$schema") == '{"type":"object"}' ]] || exit 3; echo "log line"; printf '{"got":"%s"}' "$(tail -n1)" > "$out""#;
         let tool = tool("codex", script);
         let dir = tool.parent().unwrap().join("work");
-        let ask = || codex(tool.to_str().unwrap(), None, "hello", &json!({"type": "object"}), &dir, Duration::from_secs(5));
-        assert_eq!(ask(), Ok(json!({"got": "hello"})));
+        let ask = || codex(tool.to_str().unwrap(), None, &any(&json!({"type": "object"})), &dir, Duration::from_secs(5));
+        assert_eq!(ask(), Ok(json!({"got": "p"})));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "no files left behind");
+    }
+
+    #[test]
+    fn the_tool_ends_with_the_thread_that_waits_for_it() {
+        // Leaving telltop in the middle of a question must not leave a paid request behind.
+        let marker = format!("31.{}", std::process::id());
+        let mut command = Command::new("sleep");
+        command.arg(&marker);
+        thread::spawn(move || end_with_us(&mut command).spawn().map(|_| ())).join().unwrap().unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let left = Command::new("pgrep").args(["-r", "S,R", "-f", &format!("^sleep {marker}$")]).output().unwrap();
+        assert!(left.stdout.is_empty(), "still running");
     }
 }
