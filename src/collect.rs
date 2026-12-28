@@ -1,0 +1,345 @@
+//! Reads the state of the machine from `/proc`, `/sys` and cgroups.
+
+use crate::group::{Proc, container_id, system_service};
+use procfs::{Current, CurrentSI};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::PathBuf;
+use std::time::Instant;
+
+/// Costly values (PSS, cgroup memory, command line) are refreshed once every this many samples.
+const ROTATION: u64 = 5;
+const CPU_SMOOTHING_SECS: f64 = 5.0;
+
+#[derive(Debug, Clone, Default)]
+pub struct Snapshot {
+    pub procs: Vec<Proc>,
+    /// Bytes for cgroups that are one service or container as a whole.
+    pub cgroup_mem: HashMap<String, u64>,
+    /// 0 to 100.
+    pub cpu: f64,
+    pub cores: Vec<f64>,
+    pub temp: Option<f64>,
+    pub mem_total: u64,
+    pub mem_used: u64,
+    pub swap_total: u64,
+    pub swap_used: u64,
+    pub disks: Vec<Disk>,
+    /// Bytes per second.
+    pub disk_read: f64,
+    pub disk_write: f64,
+    /// Share of the last 10 s in which some task waited for the resource, 0 to 100.
+    pub cpu_pressure: f32,
+    pub mem_pressure: f32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Disk {
+    pub mount: String,
+    pub total: u64,
+    pub used: u64,
+}
+
+struct Known {
+    proc: Proc,
+    ticks: u64,
+    /// False until one full interval has been observed.
+    has_cpu: bool,
+    /// RSS pages when `proc.mem` was last measured.
+    measured_rss: u64,
+    seen: u64,
+}
+
+pub struct Collector {
+    known: HashMap<(i32, u64), Known>,
+    cgroup_mem: HashMap<String, u64>,
+    sample: u64,
+    last: Option<Instant>,
+    cores: Vec<(u64, u64)>,
+    disk_bytes: (u64, u64),
+    temp_file: Option<PathBuf>,
+}
+
+impl Collector {
+    pub fn new() -> Self {
+        Self {
+            known: HashMap::new(),
+            cgroup_mem: HashMap::new(),
+            sample: 0,
+            last: None,
+            cores: Vec::new(),
+            disk_bytes: (0, 0),
+            temp_file: cpu_temp_file(),
+        }
+    }
+
+    pub fn sample(&mut self) -> Snapshot {
+        let elapsed = self.last.map(|last| last.elapsed().as_secs_f64());
+        self.last = Some(Instant::now());
+        self.sample += 1;
+
+        let mut snapshot = Snapshot { temp: self.temp(), disks: disks(), ..Default::default() };
+        self.read_cpu(&mut snapshot);
+        self.read_disk_speed(&mut snapshot, elapsed);
+        self.read_procs(elapsed, snapshot.cores.len().max(1));
+        self.read_cgroups();
+        snapshot.procs = self.known.values().map(|k| k.proc.clone()).collect();
+        snapshot.procs.sort_unstable_by_key(|p| p.pid);
+        snapshot.cgroup_mem = self.cgroup_mem.clone();
+
+        if let Ok(mem) = procfs::Meminfo::current() {
+            snapshot.mem_total = mem.mem_total;
+            snapshot.mem_used = mem.mem_total.saturating_sub(mem.mem_available.unwrap_or(mem.mem_free));
+            snapshot.swap_total = mem.swap_total;
+            snapshot.swap_used = mem.swap_total.saturating_sub(mem.swap_free);
+        }
+        // Absent on kernels built without pressure information.
+        snapshot.cpu_pressure = procfs::CpuPressure::current().map_or(0.0, |p| p.some.avg10);
+        snapshot.mem_pressure = procfs::MemoryPressure::current().map_or(0.0, |p| p.some.avg10);
+        snapshot
+    }
+
+    fn read_procs(&mut self, elapsed: Option<f64>, cores: usize) {
+        let Ok(all) = procfs::process::all_processes() else { return };
+        let hz = procfs::ticks_per_second() as f64;
+        // A process may exit between the listing and any read below: skip it, it is gone.
+        for process in all.flatten() {
+            let Ok(stat) = process.stat() else { continue };
+            let ticks = stat.utime + stat.stime;
+            let key = (stat.pid, stat.starttime);
+            let turn = (stat.pid as u64 + self.sample).is_multiple_of(ROTATION);
+
+            let is_new = !self.known.contains_key(&key);
+            let known = self.known.entry(key).or_insert_with(|| Known {
+                proc: Proc { pid: stat.pid, start: stat.starttime, uid: process.uid().unwrap_or(0), ..Default::default() },
+                // Seen at start-up: its past CPU time is not recent use.
+                ticks: if elapsed.is_none() { ticks } else { 0 },
+                has_cpu: false,
+                measured_rss: 0,
+                seen: 0,
+            });
+            known.seen = self.sample;
+            let proc = &mut known.proc;
+
+            // A process that calls exec keeps its PID and start time but becomes another program.
+            if is_new || turn || proc.comm != stat.comm {
+                proc.args = process.cmdline().unwrap_or_default();
+                proc.exe = process.exe().ok().map(|p| p.to_string_lossy().into_owned());
+                proc.cgroup = read_cgroup(stat.pid);
+            }
+            if is_new || turn || stat.rss.abs_diff(known.measured_rss) > known.measured_rss / 10 {
+                proc.mem = read_memory(&process);
+                known.measured_rss = stat.rss;
+            }
+            proc.comm = stat.comm;
+            proc.ppid = stat.ppid;
+            proc.tty = stat.tty_nr;
+            if let Some(elapsed) = elapsed {
+                let used = ticks.saturating_sub(known.ticks) as f64 / hz;
+                let now = 100.0 * used / (elapsed.max(0.001) * cores as f64);
+                proc.cpu = if known.has_cpu { smooth(proc.cpu, now, elapsed) } else { now };
+                known.has_cpu = true;
+            }
+            known.ticks = ticks;
+        }
+        let sample = self.sample;
+        self.known.retain(|_, k| k.seen == sample);
+    }
+
+    fn read_cgroups(&mut self) {
+        let owned: HashSet<&str> = self
+            .known
+            .values()
+            .map(|k| k.proc.cgroup.as_str())
+            .filter(|cgroup| container_id(cgroup).is_some() || system_service(cgroup).is_some())
+            .collect();
+        self.cgroup_mem.retain(|cgroup, _| owned.contains(cgroup.as_str()));
+        for (i, cgroup) in owned.into_iter().enumerate() {
+            let turn = (i as u64 + self.sample).is_multiple_of(ROTATION);
+            if (turn || !self.cgroup_mem.contains_key(cgroup))
+                && let Ok(stat) = fs::read_to_string(format!("/sys/fs/cgroup{cgroup}/memory.stat"))
+            {
+                self.cgroup_mem.insert(cgroup.to_string(), cgroup_memory(&stat));
+            }
+        }
+    }
+
+    fn read_cpu(&mut self, snapshot: &mut Snapshot) {
+        let Ok(stats) = procfs::KernelStats::current() else { return };
+        let now: Vec<(u64, u64)> = stats
+            .cpu_time
+            .iter()
+            .map(|c| {
+                let idle = c.idle + c.iowait.unwrap_or(0);
+                let busy = c.user + c.nice + c.system + c.irq.unwrap_or(0) + c.softirq.unwrap_or(0) + c.steal.unwrap_or(0);
+                (busy, busy + idle)
+            })
+            .collect();
+        snapshot.cores = busy_percent(&self.cores, &now);
+        snapshot.cpu = snapshot.cores.iter().sum::<f64>() / snapshot.cores.len().max(1) as f64;
+        self.cores = now;
+    }
+
+    fn read_disk_speed(&mut self, snapshot: &mut Snapshot, elapsed: Option<f64>) {
+        let Ok(stats) = procfs::diskstats() else { return };
+        // Whole disks only: partitions and device-mapper volumes would count the same bytes again.
+        let real = |name: &str| {
+            !["loop", "ram", "zram", "dm-", "md", "sr"].iter().any(|p| name.starts_with(p))
+                && fs::exists(format!("/sys/block/{name}")).unwrap_or(false)
+        };
+        let (read, written) = stats
+            .iter()
+            .filter(|d| real(&d.name))
+            .fold((0, 0), |(r, w), d| (r + d.sectors_read * 512, w + d.sectors_written * 512));
+        if let Some(elapsed) = elapsed {
+            snapshot.disk_read = read.saturating_sub(self.disk_bytes.0) as f64 / elapsed.max(0.001);
+            snapshot.disk_write = written.saturating_sub(self.disk_bytes.1) as f64 / elapsed.max(0.001);
+        }
+        self.disk_bytes = (read, written);
+    }
+
+    fn temp(&self) -> Option<f64> {
+        let millidegrees: f64 = fs::read_to_string(self.temp_file.as_ref()?).ok()?.trim().parse().ok()?;
+        Some(millidegrees / 1000.0)
+    }
+}
+
+/// Exponential average that forgets at the same pace whatever the sampling interval.
+fn smooth(before: f64, now: f64, elapsed: f64) -> f64 {
+    let weight = 1.0 - (-elapsed / CPU_SMOOTHING_SECS).exp();
+    before + weight * (now - before)
+}
+
+fn busy_percent(before: &[(u64, u64)], now: &[(u64, u64)]) -> Vec<f64> {
+    now.iter()
+        .enumerate()
+        .map(|(i, (busy, total))| {
+            // No earlier reading (start-up, or a core that came online): report idle instead of the average since boot.
+            let Some((busy0, total0)) = before.get(i) else { return 0.0 };
+            let total = total.saturating_sub(*total0);
+            if total == 0 { 0.0 } else { (100.0 * busy.saturating_sub(*busy0) as f64 / total as f64).min(100.0) }
+        })
+        .collect()
+}
+
+fn read_cgroup(pid: i32) -> String {
+    let text = fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default();
+    text.lines().find_map(|line| line.strip_prefix("0::")).unwrap_or("").to_string()
+}
+
+/// PSS splits shared memory fairly. The kernel only shows it for the user's own processes.
+fn read_memory(process: &procfs::process::Process) -> u64 {
+    // Read by hand: the typed parser builds a map of every field for this one number.
+    if let Ok(rollup) = fs::read_to_string(format!("/proc/{}/smaps_rollup", process.pid()))
+        && let Some(pss) = rollup.lines().find_map(|l| l.strip_prefix("Pss:"))
+        && let Some(kb) = pss.split_whitespace().next().and_then(|n| n.parse::<u64>().ok())
+    {
+        return kb * 1024;
+    }
+    process.status().map_or(0, |s| (s.rssanon.unwrap_or(0) + s.rssshmem.unwrap_or(0)) * 1024)
+}
+
+fn cgroup_memory(stat: &str) -> u64 {
+    stat.lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(key, _)| matches!(*key, "anon" | "shmem"))
+        .filter_map(|(_, value)| value.trim().parse::<u64>().ok())
+        .sum()
+}
+
+fn cpu_temp_file() -> Option<PathBuf> {
+    fs::read_dir("/sys/class/hwmon").ok()?.flatten().find_map(|entry| {
+        let name = fs::read_to_string(entry.path().join("name")).ok()?;
+        ["coretemp", "k10temp", "zenpower", "cpu_thermal"].contains(&name.trim()).then(|| entry.path().join("temp1_input"))
+    })
+}
+
+fn disks() -> Vec<Disk> {
+    // Local filesystems only: asking a network mount for its size can block for minutes.
+    const LOCAL: [&str; 6] = ["ext4", "ext3", "xfs", "btrfs", "f2fs", "zfs"];
+    let Ok(mounts) = procfs::mounts() else { return Vec::new() };
+    let mut seen = HashSet::new();
+    mounts
+        .into_iter()
+        .filter(|m| LOCAL.contains(&m.fs_vfstype.as_str()) && !m.fs_spec.starts_with("/dev/loop"))
+        .filter(|m| !m.fs_file.starts_with("/boot") && seen.insert(m.fs_spec.clone()))
+        .filter_map(|m| {
+            let fs = rustix::fs::statvfs(&m.fs_file).ok()?;
+            let total = fs.f_blocks * fs.f_frsize;
+            Some(Disk { mount: m.fs_file, total, used: total - fs.f_bfree * fs.f_frsize })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    #[test]
+    fn core_use_is_the_change_between_two_readings() {
+        assert_eq!(busy_percent(&[(100, 1000), (0, 500)], &[(150, 1100), (0, 500)]), [50.0, 0.0]);
+        assert_eq!(busy_percent(&[], &[(900, 1000)]), [0.0], "first reading is not the average since boot");
+        assert_eq!(busy_percent(&[(500, 1000)], &[(400, 1100)]), [0.0], "a counter that goes back is not a spike");
+    }
+
+    #[test]
+    fn a_short_spike_is_softened_but_steady_use_gets_through() {
+        assert!(smooth(0.0, 100.0, 2.0) < 40.0);
+        let steady = (0..10).fold(0.0, |cpu, _| smooth(cpu, 100.0, 2.0));
+        assert!(steady > 95.0);
+        let (one_step, two_steps) = (smooth(0.0, 100.0, 2.0), smooth(smooth(0.0, 100.0, 1.0), 100.0, 1.0));
+        assert!((one_step - two_steps).abs() < 1e-9, "same result whatever the interval");
+    }
+
+    #[test]
+    fn cgroup_memory_leaves_the_page_cache_out() {
+        assert_eq!(cgroup_memory("anon 1000\nfile 9000\nshmem 200\nanon_thp 5\n"), 1200);
+        assert_eq!(cgroup_memory(""), 0);
+    }
+
+    #[test]
+    fn a_child_appears_with_its_facts_and_disappears_when_it_ends() {
+        let mut collector = Collector::new();
+        collector.sample();
+        let mut child = Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let snapshot = collector.sample();
+        let pid = child.id() as i32;
+        let seen = snapshot.procs.iter().find(|p| p.pid == pid).expect("child is listed").clone();
+        assert_eq!((seen.comm.as_str(), seen.ppid), ("sleep", std::process::id() as i32));
+        assert_eq!(seen.args, ["sleep", "30"]);
+        assert!(seen.mem > 0 && seen.mem < 10 << 20, "a sleep uses little memory: {}", seen.mem);
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!collector.sample().procs.iter().any(|p| p.pid == pid));
+    }
+
+    #[test]
+    fn a_busy_process_shows_its_share_of_the_whole_machine() {
+        let mut collector = Collector::new();
+        let mut child = Command::new("sh").args(["-c", "while :; do :; done"]).stdin(Stdio::null()).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let cores = collector.sample().cores.len() as f64;
+        // Long enough for the 10 ms kernel clock ticks to be a small error.
+        std::thread::sleep(Duration::from_millis(800));
+        let snapshot = collector.sample();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let cpu = snapshot.procs.iter().find(|p| p.pid == child.id() as i32).unwrap().cpu;
+        // The first interval has nothing to be averaged with, so it shows the real use.
+        let full = 100.0 / cores;
+        assert!(cpu > 0.5 * full && cpu < 1.1 * full, "cpu {cpu}, one core is {full}");
+    }
+
+    #[test]
+    fn machine_totals_are_plausible() {
+        let mut collector = Collector::new();
+        let s = collector.sample();
+        assert!(s.mem_used > 0 && s.mem_used < s.mem_total);
+        assert!(!s.cores.is_empty() && s.procs.len() > 1);
+        assert!(s.disks.iter().all(|d| d.used <= d.total));
+    }
+}

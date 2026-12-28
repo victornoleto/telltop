@@ -1,0 +1,619 @@
+//! Turns a flat process list into the programs a person would recognise.
+
+use std::collections::HashMap;
+
+/// One process, as read from `/proc`.
+#[derive(Debug, Clone, Default)]
+pub struct Proc {
+    pub pid: i32,
+    pub ppid: i32,
+    /// Start time in clock ticks. Together with `pid` it identifies a process for good.
+    pub start: u64,
+    pub uid: u32,
+    /// Raw `tty_nr` from `/proc/<pid>/stat`, 0 when there is none.
+    pub tty: i32,
+    pub comm: String,
+    pub exe: Option<String>,
+    pub args: Vec<String>,
+    pub cgroup: String,
+    /// Share of the whole machine, 0 to 100.
+    pub cpu: f64,
+    /// Bytes.
+    pub mem: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Kernel,
+    Container,
+    Service,
+    Desktop,
+    Program,
+}
+
+#[derive(Debug, Clone)]
+pub struct App {
+    /// Stable across restarts, such as `desktop:org.gnome.Nautilus` or `service:nginx`.
+    pub id: String,
+    pub kind: Kind,
+    pub pids: Vec<i32>,
+    /// Processes whose parent is outside the app.
+    pub roots: Vec<i32>,
+    pub cpu: f64,
+    pub mem: u64,
+    /// Heaviest first.
+    pub parts: Vec<Part>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Part {
+    pub key: String,
+    pub pids: Vec<i32>,
+    pub cpu: f64,
+    pub mem: u64,
+}
+
+const SHELLS: [&str; 6] = ["bash", "zsh", "fish", "sh", "dash", "ksh"];
+const DISPLAY_SERVERS: [&str; 2] = ["Xorg", "Xwayland"];
+
+/// `cgroup_mem` holds bytes for cgroups that belong to one service or container as a whole. It replaces the sum over
+/// processes there, which is wrong when the processes belong to another user and share memory.
+pub fn group(procs: &[Proc], cgroup_mem: &HashMap<String, u64>) -> Vec<App> {
+    let by_pid: HashMap<i32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
+    let desktop = desktop_ids(procs, &by_pid);
+
+    let mut id_of: HashMap<i32, String> = HashMap::with_capacity(procs.len());
+    for proc in procs {
+        // Climb until something says which app this is, then label the whole path.
+        let mut path = vec![proc];
+        let id = loop {
+            let current = path[path.len() - 1];
+            if let Some(id) = id_of.get(&current.pid) {
+                break id.clone();
+            }
+            let parent = by_pid.get(&current.ppid).copied();
+            if let Some(id) = own_id(current, parent, &desktop) {
+                break id;
+            }
+            match parent {
+                Some(parent) if !path.iter().any(|p| p.pid == parent.pid) => path.push(parent),
+                _ => break format!("program:{}", program_name(current)),
+            }
+        };
+        for p in path {
+            id_of.insert(p.pid, id.clone());
+        }
+    }
+
+    let mut members: HashMap<&str, Vec<&Proc>> = HashMap::new();
+    for proc in procs {
+        members.entry(&id_of[&proc.pid]).or_default().push(proc);
+    }
+    let mut apps: Vec<App> = members
+        .into_iter()
+        .map(|(id, members)| {
+            let roots: Vec<&Proc> =
+                members.iter().copied().filter(|p| id_of.get(&p.ppid).is_none_or(|parent| parent != id)).collect();
+            // A parent loop has no outside parent, so fall back to the first process.
+            let roots = if roots.is_empty() { vec![members[0]] } else { roots };
+            App {
+                id: id.to_string(),
+                kind: kind_of(id),
+                cpu: members.iter().map(|p| p.cpu).sum(),
+                mem: memory(&members, cgroup_mem),
+                parts: parts(&members, &roots),
+                pids: sorted(members.iter().map(|p| p.pid)),
+                roots: sorted(roots.iter().map(|p| p.pid)),
+            }
+        })
+        .collect();
+    apps.sort_by(|a, b| b.mem.cmp(&a.mem).then_with(|| a.id.cmp(&b.id)));
+    apps
+}
+
+fn sorted(pids: impl Iterator<Item = i32>) -> Vec<i32> {
+    let mut pids: Vec<i32> = pids.collect();
+    pids.sort_unstable();
+    pids
+}
+
+fn kind_of(id: &str) -> Kind {
+    match id.split(':').next() {
+        Some("kernel") => Kind::Kernel,
+        Some("container") => Kind::Container,
+        Some("service" | "user-service") => Kind::Service,
+        Some("desktop") => Kind::Desktop,
+        _ => Kind::Program,
+    }
+}
+
+fn memory(members: &[&Proc], cgroup_mem: &HashMap<String, u64>) -> u64 {
+    let mut by_cgroup: HashMap<&str, u64> = HashMap::new();
+    for p in members {
+        *by_cgroup.entry(&p.cgroup).or_default() += p.mem;
+    }
+    by_cgroup.into_iter().map(|(cgroup, sum)| cgroup_mem.get(cgroup).copied().unwrap_or(sum)).sum()
+}
+
+/// The app a process starts, or `None` when it belongs to whatever its parent belongs to.
+fn own_id(p: &Proc, parent: Option<&Proc>, desktop: &HashMap<&str, String>) -> Option<String> {
+    if p.pid == 2 || p.ppid == 2 {
+        return Some("kernel".into());
+    }
+    if let Some(id) = container_id(&p.cgroup) {
+        return Some(format!("container:{id}"));
+    }
+    if let Some(unit) = system_service(&p.cgroup) {
+        return Some(format!("service:{unit}"));
+    }
+    if DISPLAY_SERVERS.contains(&p.comm.as_str()) || starts_in_terminal(p, parent) {
+        return Some(format!("program:{}", program_name(p)));
+    }
+    let leaf = leaf(&p.cgroup);
+    if parent.is_none_or(|parent| self::leaf(&parent.cgroup) != leaf) {
+        if let Some(id) = desktop.get(leaf)
+            // Both scopes of a split app map to the same id, and then the parent decides.
+            && parent.and_then(|parent| desktop.get(self::leaf(&parent.cgroup))) != Some(id)
+        {
+            return Some(format!("desktop:{id}"));
+        }
+        if let Some(unit) = leaf.strip_suffix(".service") {
+            return Some(format!("user-service:{}", unescape(unit)));
+        }
+    }
+    match parent {
+        Some(parent) if parent.comm != "systemd" => None,
+        _ => Some(format!("program:{}", program_name(p))),
+    }
+}
+
+/// A program the user typed: it sits on a pseudo terminal, and its parent is the shell or a different terminal.
+fn starts_in_terminal(p: &Proc, parent: Option<&Proc>) -> bool {
+    let on_pty = (136..=143).contains(&(p.tty >> 8 & 0xfff));
+    on_pty && !is_prompt(p) && parent.is_none_or(|parent| parent.tty != p.tty || is_prompt(parent))
+}
+
+/// A shell waiting for commands, as opposed to a shell running a script.
+fn is_prompt(p: &Proc) -> bool {
+    if !SHELLS.contains(&p.comm.as_str()) {
+        return false;
+    }
+    let mut args = p.args.iter().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--init-file" | "--rcfile" => _ = args.next(),
+            "-c" => return false,
+            flag if flag.starts_with('-') || flag.is_empty() => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+pub fn leaf(cgroup: &str) -> &str {
+    cgroup.rsplit('/').next().unwrap_or("")
+}
+
+/// Short id when the cgroup belongs to a Docker, Podman or Kubernetes container.
+pub fn container_id(cgroup: &str) -> Option<&str> {
+    cgroup.split(['/', '-', '.', ':']).rfind(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).map(|s| &s[..12])
+}
+
+pub fn system_service(cgroup: &str) -> Option<String> {
+    let path = cgroup.strip_prefix("/system.slice/")?;
+    path.split('/').rev().find_map(|s| s.strip_suffix(".service")).map(unescape)
+}
+
+/// Maps a cgroup leaf to a desktop app id. Launchers may split one app over two scopes with different names and the
+/// same root PID (`app-com.google.Chrome-6153.scope`, `app-gnome-google\x2dchrome-6153.scope`): the root's name wins.
+fn desktop_ids<'a>(procs: &'a [Proc], by_pid: &HashMap<i32, &'a Proc>) -> HashMap<&'a str, String> {
+    let mut ids: HashMap<&str, String> = HashMap::new();
+    for p in procs {
+        let leaf = leaf(&p.cgroup);
+        if ids.contains_key(leaf) {
+            continue;
+        }
+        let Some((mut id, root)) = parse_desktop(leaf) else { continue };
+        if let Some(root) = root.and_then(|pid| by_pid.get(&pid))
+            && let Some((root_id, _)) = parse_desktop(self::leaf(&root.cgroup))
+        {
+            id = root_id;
+        }
+        ids.insert(leaf, id);
+    }
+    ids
+}
+
+fn parse_desktop(leaf: &str) -> Option<(String, Option<i32>)> {
+    let name = leaf.strip_prefix("app-")?;
+    let name = name.strip_prefix("gnome-").unwrap_or(name);
+    if let Some(scope) = name.strip_suffix(".scope") {
+        let (id, pid) = scope.rsplit_once('-')?;
+        return Some((unescape(id), Some(pid.parse().ok()?)));
+    }
+    let (id, _) = name.strip_suffix(".service")?.split_once('@')?;
+    Some((unescape(id), None))
+}
+
+/// Undoes systemd's `\x2d` escapes.
+fn unescape(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(at) = rest.find("\\x") {
+        out.push_str(&rest[..at]);
+        match rest.get(at + 2..at + 4).and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(byte) => {
+                out.push(byte as char);
+                rest = &rest[at + 4..];
+            }
+            None => {
+                out.push_str("\\x");
+                rest = &rest[at + 2..];
+            }
+        }
+    }
+    out + rest
+}
+
+fn basename(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn is_interpreter(name: &str) -> bool {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    SHELLS.contains(&name) || ["python", "node", "nodejs", "php", "ruby", "perl", "java", "bun", "deno"].contains(&stem)
+}
+
+/// Some programs overwrite their arguments with one long string, so a single item is split on spaces.
+fn words(p: &Proc) -> Vec<&str> {
+    let args: Vec<&str> = p.args.iter().map(String::as_str).filter(|a| !a.is_empty()).collect();
+    if args.len() == 1 { args[0].split_whitespace().collect() } else { args }
+}
+
+/// What a person would call the program: the script rather than the interpreter that runs it.
+pub fn program_name(p: &Proc) -> String {
+    let words = words(p);
+    let argv0 = words.first().map(|w| basename(w).trim_start_matches('-').trim_end_matches(':')).unwrap_or("");
+    let exe = p.exe.as_deref().map(|e| basename(e.strip_suffix(" (deleted)").unwrap_or(e))).unwrap_or("");
+    // Self-updating programs install as `versions/2.1.358`.
+    let base = [exe, argv0, p.comm.as_str()]
+        .into_iter()
+        .find(|name| !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()))
+        .unwrap_or(&p.comm);
+
+    if base == "sudo" {
+        return after_flags(&words, &["-u", "-g"]).map_or(base, basename).to_string();
+    }
+    if !is_interpreter(base) {
+        return base.to_string();
+    }
+    if !argv0.is_empty() && argv0 != base && !is_interpreter(argv0) {
+        return argv0.to_string();
+    }
+    for (i, word) in words.iter().enumerate().skip(1) {
+        match *word {
+            "-c" | "-e" => break,
+            "-m" => return words.get(i + 1).unwrap_or(&base).to_string(),
+            flag if flag.starts_with('-') => {}
+            script => return script_name(script),
+        }
+    }
+    base.to_string()
+}
+
+fn after_flags<'a>(words: &[&'a str], with_value: &[&str]) -> Option<&'a str> {
+    let mut rest = words.iter().skip(1);
+    while let Some(word) = rest.next() {
+        if with_value.contains(word) {
+            rest.next();
+        } else if !word.starts_with('-') {
+            return Some(word);
+        }
+    }
+    None
+}
+
+/// `index.js` says nothing, so use the closest folder that does.
+fn script_name(path: &str) -> String {
+    const GENERIC: [&str; 9] = ["index", "main", "server", "app", "cli", "__main__", "start", "run", "server.bundle"];
+    const FOLDERS: [&str; 8] = ["dist", "src", "bin", "build", "lib", "out", "node", "server"];
+    let name = basename(path);
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    if GENERIC.contains(&stem) {
+        let folder = path.rsplit('/').skip(1).find(|dir| !FOLDERS.contains(dir));
+        if let Some(folder) = folder.filter(|dir| !dir.is_empty() && *dir != "." && *dir != "..") {
+            return folder.to_string();
+        }
+    }
+    name.to_string()
+}
+
+fn parts(members: &[&Proc], roots: &[&Proc]) -> Vec<Part> {
+    let root_name = program_name(roots[0]);
+    let mut parts: HashMap<String, Part> = HashMap::new();
+    for p in members {
+        let is_root = roots.iter().any(|r| r.pid == p.pid);
+        let key = if is_root { "main".into() } else { part_key(p, roots[0], &root_name) };
+        let part = parts.entry(key.clone()).or_insert_with(|| Part { key, pids: Vec::new(), cpu: 0.0, mem: 0 });
+        part.pids.push(p.pid);
+        part.cpu += p.cpu;
+        part.mem += p.mem;
+    }
+    let mut parts: Vec<Part> = parts.into_values().collect();
+    parts.sort_by(|a, b| b.mem.cmp(&a.mem).then_with(|| a.key.cmp(&b.key)));
+    parts
+}
+
+fn part_key(p: &Proc, root: &Proc, root_name: &str) -> String {
+    let words: Vec<&str> = p.args.iter().flat_map(|a| a.split_whitespace()).collect();
+    let flag = |name: &str| words.iter().find_map(|w| w.strip_prefix(name));
+
+    if let Some(kind) = flag("--type=") {
+        return match kind {
+            "renderer" if words.contains(&"--extension-process") => "extension",
+            "renderer" => "window",
+            "gpu-process" => "graphics",
+            "utility" if flag("--utility-sub-type=").is_some_and(|t| t.starts_with("network")) => "network",
+            "utility" => "background",
+            "zygote" | "crashpad-handler" | "broker" => "helper",
+            other => other,
+        }
+        .into();
+    }
+    if p.comm.starts_with("chrome_crashpad") {
+        return "helper".into();
+    }
+    if let Some(name) = words.iter().find_map(|w| extension_name(w)) {
+        return format!("extension:{name}");
+    }
+    // An Electron app running one of its own scripts. Other file arguments may be the user's documents.
+    if p.exe.is_some() && p.exe == root.exe {
+        let own_folder = p.exe.as_deref().and_then(|e| e.rsplit_once('/')).map_or("", |(dir, _)| dir);
+        if let Some(script) = after_flags(&words, &[])
+            && !own_folder.is_empty()
+            && script.starts_with(own_folder)
+        {
+            return script_name(script);
+        }
+    }
+    let name = program_name(p);
+    if name == root_name { "main".into() } else { name }
+}
+
+/// `…/extensions/ms-python.vscode-pylance-2026.4.1/…` gives `ms-python.vscode-pylance`.
+fn extension_name(path: &str) -> Option<&str> {
+    let folder = path.split_once("/extensions/")?.1.split('/').next()?;
+    let version = folder.match_indices('-').map(|(i, _)| i).find(|i| {
+        let rest = &folder[i + 1..];
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        digits > 0 && rest[digits..].starts_with('.')
+    })?;
+    Some(&folder[..version]).filter(|name| name.contains('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const APP: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/";
+    const PTS1: i32 = 136 << 8 | 1;
+    const PTS2: i32 = 136 << 8 | 2;
+    const MB: u64 = 1 << 20;
+
+    fn p(pid: i32, ppid: i32, comm: &str, args: &[&str], cgroup: &str) -> Proc {
+        Proc {
+            pid,
+            ppid,
+            comm: comm.into(),
+            exe: args.first().filter(|a| a.starts_with('/')).map(|a| a.split(' ').next().unwrap().into()),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            cgroup: cgroup.into(),
+            mem: MB,
+            ..Default::default()
+        }
+    }
+    fn tty(mut proc: Proc, tty: i32) -> Proc {
+        proc.tty = tty;
+        proc
+    }
+    fn mem(mut proc: Proc, mb: u64) -> Proc {
+        proc.mem = mb * MB;
+        proc
+    }
+    fn base() -> Vec<Proc> {
+        vec![
+            p(1, 0, "systemd", &["/sbin/init"], "/init.scope"),
+            p(2, 0, "kthreadd", &[], "/"),
+            p(50, 2, "kworker/0:1", &[], "/"),
+            p(900, 1, "systemd", &["/usr/lib/systemd/systemd", "--user"], &format!("{}init.scope", APP.replace("app.slice/", ""))),
+            p(1000, 900, "gnome-shell", &["/usr/bin/gnome-shell"], "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@x11.service"),
+        ]
+    }
+    fn run(extra: Vec<Proc>) -> Vec<App> {
+        let mut procs = base();
+        procs.extend(extra);
+        let apps = group(&procs, &HashMap::new());
+        // Holds for every scenario: each process belongs to exactly one app.
+        let mut seen: Vec<i32> = apps.iter().flat_map(|a| a.pids.clone()).collect();
+        seen.sort();
+        let mut all: Vec<i32> = procs.iter().map(|p| p.pid).collect();
+        all.sort();
+        assert_eq!(seen, all, "every process in exactly one app");
+        apps
+    }
+    fn app_of(apps: &[App], pid: i32) -> &App {
+        apps.iter().find(|a| a.pids.contains(&pid)).unwrap()
+    }
+
+    #[test]
+    fn kernel_threads_are_one_app() {
+        let apps = run(vec![]);
+        assert_eq!(app_of(&apps, 2).id, "kernel");
+        assert_eq!(app_of(&apps, 50).id, "kernel");
+        assert_eq!(app_of(&apps, 50).kind, Kind::Kernel);
+    }
+
+    #[test]
+    fn browser_split_over_two_scopes_is_one_app() {
+        let apps = run(vec![
+            p(6153, 1000, "chrome", &["/opt/google/chrome/chrome"], &format!("{APP}app-com.google.Chrome-6153.scope")),
+            p(6175, 6153, "chrome", &["/opt/google/chrome/chrome --type=zygote"], &format!("{APP}app-gnome-google\\x2dchrome-6153.scope")),
+            p(6200, 6175, "chrome", &["/opt/google/chrome/chrome --type=renderer --lang=en"], &format!("{APP}app-gnome-google\\x2dchrome-6153.scope")),
+        ]);
+        let chrome = app_of(&apps, 6153);
+        assert_eq!(chrome.id, "desktop:com.google.Chrome");
+        assert_eq!(chrome.kind, Kind::Desktop);
+        assert_eq!(chrome.pids.len(), 3);
+        assert_eq!(chrome.roots, vec![6153]);
+    }
+
+    #[test]
+    fn two_windows_of_the_same_app_are_one_app() {
+        let apps = run(vec![
+            p(70, 1000, "gedit", &["/usr/bin/gedit"], &format!("{APP}app-gnome-org.gnome.gedit-70.scope")),
+            p(80, 1000, "gedit", &["/usr/bin/gedit"], &format!("{APP}app-gnome-org.gnome.gedit-80.scope")),
+        ]);
+        assert_eq!(app_of(&apps, 70).pids, vec![70, 80]);
+        assert_eq!(app_of(&apps, 70).roots, vec![70, 80]);
+    }
+
+    #[test]
+    fn program_in_the_editor_terminal_is_not_the_editor() {
+        let scope = format!("{APP}app-com.example.Editor-100.scope");
+        let apps = run(vec![
+            p(100, 1000, "code", &["/usr/share/code/code"], &scope),
+            tty(p(101, 100, "bash", &["/usr/bin/bash", "--init-file", "/usr/share/code/shell.sh"], &scope), PTS1),
+            tty(p(102, 101, "claude", &["claude", "--continue"], &scope), PTS1),
+            tty(p(103, 102, "python3", &["/usr/bin/python3", "/home/ana/mcp/server.py"], &scope), PTS1),
+            p(104, 102, "node", &["/usr/bin/node", "/home/ana/x/index.js"], &scope),
+        ]);
+        assert_eq!(app_of(&apps, 101).id, "desktop:com.example.Editor");
+        let claude = app_of(&apps, 102);
+        assert_eq!(claude.id, "program:claude");
+        assert_eq!(claude.pids, vec![102, 103, 104]);
+    }
+
+    #[test]
+    fn the_same_terminal_program_twice_is_one_app() {
+        let apps = run(vec![
+            p(200, 900, "tmux: server", &["tmux"], &format!("{APP}run-1.scope")),
+            tty(p(201, 200, "bash", &["-bash"], &format!("{APP}tmux-spawn-1.scope")), PTS1),
+            tty(p(202, 201, "claude", &["claude"], &format!("{APP}run-r1.scope")), PTS1),
+            tty(p(211, 200, "bash", &["-bash"], &format!("{APP}tmux-spawn-2.scope")), PTS2),
+            tty(p(212, 211, "claude", &["claude"], &format!("{APP}run-r2.scope")), PTS2),
+        ]);
+        assert_eq!(app_of(&apps, 202).pids, vec![202, 212]);
+        assert_eq!(app_of(&apps, 201).id, "program:tmux");
+    }
+
+    #[test]
+    fn a_dev_server_started_by_npm_stays_with_npm() {
+        let scope = format!("{APP}vte-spawn-1.scope");
+        let apps = run(vec![
+            tty(p(300, 1000, "bash", &["bash"], &scope), PTS1),
+            tty(p(301, 300, "npm run dev", &["npm run dev"], &scope), PTS1),
+            tty(p(302, 301, "sh", &["sh", "-c", "vite --port 3000"], &scope), PTS1),
+            tty(p(303, 302, "node", &["node", "/srv/app/node_modules/.bin/vite", "--port", "3000"], &scope), PTS1),
+        ]);
+        assert_eq!(app_of(&apps, 301).id, "program:npm");
+        assert_eq!(app_of(&apps, 301).pids, vec![301, 302, 303]);
+    }
+
+    #[test]
+    fn containers_are_separate_from_each_other_and_from_docker() {
+        let a = "4d9a82ddc130ef977e86bd99dfb7e3e0ea6e1f01f053db6a1ed6346430aa3837";
+        let b = "8710e080b4b1bdf91a4f6d1c33ba5f22c56666aa0c04bace6449d304d5a2de94";
+        let apps = run(vec![
+            p(400, 1, "containerd-shim", &["/usr/bin/containerd-shim-runc-v2"], "/system.slice/containerd.service"),
+            p(401, 400, "tini", &["/tini", "--", "app"], &format!("/system.slice/docker-{a}.scope")),
+            p(402, 401, "app", &["app"], &format!("/system.slice/docker-{a}.scope")),
+            p(403, 400, "postgres", &["postgres"], &format!("/docker/{b}")),
+        ]);
+        assert_eq!(app_of(&apps, 401).id, "container:4d9a82ddc130");
+        assert_eq!(app_of(&apps, 401).pids, vec![401, 402]);
+        assert_eq!(app_of(&apps, 403).id, "container:8710e080b4b1");
+        assert_eq!(app_of(&apps, 403).kind, Kind::Container);
+        assert_eq!(app_of(&apps, 400).id, "service:containerd");
+    }
+
+    #[test]
+    fn display_server_is_not_hidden_inside_the_login_manager() {
+        let apps = run(vec![
+            p(500, 1, "gdm3", &["/usr/sbin/gdm3"], "/system.slice/gdm.service"),
+            p(501, 500, "gdm-session-wor", &["gdm-session-worker"], "/user.slice/user-1000.slice/session-3.scope"),
+            tty(p(502, 501, "Xorg", &["/usr/lib/xorg/Xorg", "vt2"], "/user.slice/user-1000.slice/session-3.scope"), 4 << 8 | 2),
+        ]);
+        assert_eq!(app_of(&apps, 501).id, "service:gdm");
+        assert_eq!(app_of(&apps, 502).id, "program:Xorg");
+    }
+
+    #[test]
+    fn background_programs_are_named_after_what_they_run() {
+        // args, comm, expected program name
+        let cases: &[(&[&str], &str, &str)] = &[
+            (&["/usr/bin/python3", "-u", "/usr/bin/update-manager", "--no-update"], "update-manager", "update-manager"),
+            (&["/usr/bin/python3", "-m", "http.server", "8000"], "python3", "http.server"),
+            (&["/usr/bin/node", "/srv/app/node_modules/.bin/vite"], "node", "vite"),
+            (&["/usr/bin/java", "-Xmx1g", "-jar", "/opt/tool.jar"], "java", "tool.jar"),
+            (&["/usr/bin/python3"], "python3", "python3"),
+            (&["bash", "/home/ana/bin/backup.sh"], "bash", "backup.sh"),
+            (&["sudo", "-u", "postgres", "psql"], "sudo", "psql"),
+            (&["nginx: worker process", ""], "nginx", "nginx"),
+            (&["/usr/bin/node", "/srv/billing/dist/index.js"], "node", "billing"),
+        ];
+        for (args, comm, want) in cases {
+            let apps = run(vec![p(600, 900, comm, args, &format!("{APP}run-9.scope"))]);
+            assert_eq!(app_of(&apps, 600).id, format!("program:{want}"), "{args:?}");
+        }
+        // The real file is a version number, so the command name is the better answer.
+        let mut versioned = p(601, 900, "claude", &["claude"], &format!("{APP}run-9.scope"));
+        versioned.exe = Some("/home/ana/.local/share/claude/versions/2.1.358".into());
+        assert_eq!(app_of(&run(vec![versioned]), 601).id, "program:claude");
+        // Updated on disk while running.
+        let mut deleted = p(602, 900, "tool", &["/usr/bin/tool"], &format!("{APP}run-9.scope"));
+        deleted.exe = Some("/usr/bin/tool (deleted)".into());
+        assert_eq!(app_of(&run(vec![deleted]), 602).id, "program:tool");
+    }
+
+    #[test]
+    fn parts_tell_what_weighs_inside_an_app() {
+        let scope = format!("{APP}app-com.example.Editor-100.scope");
+        let code = "/usr/share/code/code";
+        let apps = run(vec![
+            mem(p(100, 1000, "code", &[code], &scope), 200),
+            mem(p(110, 100, "code", &["/usr/share/code/code --type=renderer --user-data-dir=/x"], &scope), 400),
+            mem(p(111, 100, "code", &["/usr/share/code/code --type=renderer --extension-process"], &scope), 30),
+            mem(p(120, 100, "code", &[code, "/home/ana/.vscode/extensions/ms-python.vscode-pylance-2026.4.1/dist/server.bundle.js"], &scope), 1800),
+            mem(p(130, 100, "code", &[code, "/usr/share/code/resources/app/extensions/node_modules/typescript/lib/tsserver.js"], &scope), 100),
+            mem(p(131, 100, "code", &[code, "/usr/share/code/resources/app/extensions/node_modules/typescript/lib/tsserver.js"], &scope), 50),
+        ]);
+        let editor = app_of(&apps, 100);
+        assert_eq!(editor.mem, 2580 * MB);
+        let parts: Vec<(&str, u64)> = editor.parts.iter().map(|p| (p.key.as_str(), p.mem / MB)).collect();
+        assert_eq!(
+            parts,
+            [("extension:ms-python.vscode-pylance", 1800), ("window", 400), ("main", 200), ("tsserver.js", 150), ("extension", 30)]
+        );
+    }
+
+    #[test]
+    fn unreadable_service_memory_comes_from_its_cgroup() {
+        let mut procs = base();
+        let unit = "/system.slice/system-postgresql.slice/postgresql@18-main.service";
+        procs.push(p(700, 1, "postgres", &["postgres"], unit));
+        procs.push(p(701, 700, "postgres", &["postgres: checkpointer"], unit));
+        let apps = group(&procs, &HashMap::from([(unit.to_string(), 84 * MB)]));
+        assert_eq!(app_of(&apps, 700).id, "service:postgresql@18-main");
+        assert_eq!(app_of(&apps, 700).mem, 84 * MB);
+    }
+
+    #[test]
+    fn orphans_and_ppid_loops_do_not_hang_or_disappear() {
+        let mut a = p(800, 801, "a", &["/usr/bin/a"], "/user.slice/session-1.scope");
+        a.ppid = 801;
+        let b = p(801, 800, "b", &["/usr/bin/b"], "/user.slice/session-1.scope");
+        let orphan = p(810, 99999, "lost", &["/usr/bin/lost"], "/user.slice/session-1.scope");
+        let apps = run(vec![a, b, orphan]);
+        assert_eq!(app_of(&apps, 810).id, "program:lost");
+    }
+}
