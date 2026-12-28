@@ -19,7 +19,9 @@ const PARALLEL: usize = 3;
 
 pub struct Explainer {
     cache: Cache,
-    /// When each subject showed up. Empty only before the first look.
+    /// True after the first look.
+    looked: bool,
+    /// When each subject showed up.
     seen: HashMap<String, Instant>,
     asked: HashSet<String>,
     waiting: usize,
@@ -33,6 +35,7 @@ impl Explainer {
     pub fn new(cache: Cache) -> Self {
         Self {
             cache,
+            looked: false,
             seen: HashMap::new(),
             asked: HashSet::new(),
             waiting: 0,
@@ -45,7 +48,8 @@ impl Explainer {
     /// The next batch, or nothing. Call it until it is empty, and hand each result to `answered`.
     pub fn next(&mut self, subjects: &[Subject], now: Instant) -> Vec<Subject> {
         // What was already running at start-up has settled.
-        let since = if self.seen.is_empty() { now.checked_sub(SETTLE).unwrap_or(now) } else { now };
+        let since = if self.looked { now } else { now.checked_sub(SETTLE).unwrap_or(now) };
+        self.looked = true;
         let before = std::mem::take(&mut self.seen);
         self.seen = subjects.iter().map(|s| (s.key.clone(), before.get(&s.key).copied().unwrap_or(since))).collect();
         if self.waiting >= PARALLEL || self.quiet_until.is_some_and(|until| now < until) {
@@ -170,6 +174,15 @@ mod tests {
         assert!(e.next(&[named("a")], now + STEP * 5).is_empty(), "b ended");
         assert!(e.next(&both, now + STEP * 6).is_empty(), "b is new again");
         assert_eq!(e.next(&both, now + STEP * 6 + SETTLE), [named("b")]);
+    }
+
+    #[test]
+    fn it_has_to_stay_a_while_also_where_nothing_else_needs_a_question() {
+        let mut e = explainer("quiet");
+        let now = Instant::now();
+        assert!(e.next(&[], now).is_empty(), "everything is explained already");
+        assert!(e.next(&[named("a")], now + STEP).is_empty(), "a has just started");
+        assert_eq!(e.next(&[named("a")], now + STEP + SETTLE), [named("a")]);
     }
 
     #[test]
