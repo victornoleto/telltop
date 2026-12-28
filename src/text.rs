@@ -210,8 +210,8 @@ static EN: Text = Text {
     read_write: "↑ read {}  ↓ write {}",
 
     apps: "Apps",
-    by_memory: "{} programs by memory",
-    by_cpu: "{} programs by CPU",
+    by_memory: "{} by memory",
+    by_cpu: "{} by CPU",
     matches: "{} of {} match “{}”",
     app: "App",
     what: "What it is",

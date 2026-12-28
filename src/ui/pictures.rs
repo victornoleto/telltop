@@ -80,7 +80,7 @@ fn invented() -> Ui {
         (4218, 471, 0.2, "/home/ana/.vscode/extensions/bradlc.vscode-tailwindcss/dist/tailwindServer.js"),
         (4217, 180, 0.3, "--type=renderer --window=2"),
         (4212, 170, 0.3, "--type=utility --utility-sub-type=node.mojom.NodeService"),
-        (4219, 141, 0.1, "."),
+        (4219, 141, 0.1, "--unity-launch"),
         (4213, 98, 0.1, "--type=utility --utility-sub-type=network.mojom.NetworkService"),
         (4214, 60, 0.1, "--type=utility --utility-sub-type=node.mojom.NodeService"),
         (4220, 44, 0.0, "--type=zygote"),
@@ -204,6 +204,7 @@ fn pictures() {
     let mut ui = invented();
     let mut one = |name: &str, view: View, theme: &str, width: u16, height: u16| {
         ui.config.theme = theme.into();
+        ui.config.ai.provider = crate::config::Provider::ClaudeCli;
         ui.view = view;
         save(name, 1, &[html(&mut ui, width, height)], width, height);
     };

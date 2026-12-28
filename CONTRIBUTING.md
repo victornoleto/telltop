@@ -1,0 +1,52 @@
+# Contributing
+
+Bug reports and pull requests are welcome. For a new feature, open an issue first, so that we agree on it before you
+write it.
+
+```sh
+cargo test                                  # real processes that the tests start, and never a real AI
+cargo clippy --all-targets -- -D warnings
+cargo fmt
+docs/pictures.sh                            # draws the pictures of the README again, after a change in the look
+```
+
+Code, comments, commits and documents are in English. The look is described in [DESIGN.md](DESIGN.md).
+
+## How it works
+
+Three threads joined by channels: one reads the machine every 2 seconds, one looks up names and asks the AI, one draws.
+The screen never waits for the other two.
+
+| File | |
+| --- | --- |
+| `src/collect.rs` | reads `/proc`, `/sys` and cgroups into a `Snapshot` |
+| `src/group.rs` | turns processes into programs, and programs into parts |
+| `src/names.rs` | names already on the machine: `.desktop` files, systemd descriptions, `docker ps` |
+| `src/ai/` | what is sent, how the answer is checked, the cache, and the providers |
+| `src/actions.rs` | what may be closed, and how |
+| `src/ui/` | state in `mod.rs`, drawing in `draw.rs` and `menu.rs`, colours in `theme.rs` |
+| `src/text.rs` | every text on the screen, by language |
+| `src/config.rs` | the configuration file, the providers and their lists of models |
+
+**Grouping.** The first match wins: kernel threads, container, systemd service, terminal program, desktop app, and the
+group of the parent otherwise. A program started in the terminal of an editor is not the editor.
+
+**Memory.** PSS for your own processes, because RSS counts shared memory once per process: a browser with 2.5 GB adds up
+to 5.8 GB that way. Reading PSS is slow, so each reading spends up to 2 ms on it and follows RSS in between. Services and
+containers use the numbers of their cgroup.
+
+## Rules that do not bend
+
+- The AI returns text. Nothing in `src/ai/` can act on the machine.
+- Argument values, environment, user, home and host names never leave the machine. Tests check it.
+- Text from processes and from the AI goes through `clean` before it reaches the terminal.
+- A signal goes to a process pinned by PID and start time, never to a PID alone.
+
+## Adding a language
+
+Copy one of the `Text` blocks in `src/text.rs`, translate it and add it to `Text::ALL`. The compiler finds what is
+missing, and a test finds what does not fit a small screen.
+
+## Models
+
+Lists of models get old. They are in `Provider::models` in `src/config.rs`, the small and cheap one first.

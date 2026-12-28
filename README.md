@@ -5,34 +5,51 @@ A system monitor for Linux that says what your programs are, in plain language.
 Other monitors list hundreds of processes called `node`, `python3` or `chrome`. telltop groups them into the programs you
 know, says what each one does, how much it weighs and what you lose by closing it.
 
-![telltop showing CPU, memory and disk on top, and a list of programs with a plain explanation for each](docs/screenshot.png)
+![telltop: graphs of CPU, memory and disk on top, and below them a list of programs, each with a plain explanation, its memory, its CPU and its weight in words](docs/list.png)
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/victornoleto/telltop/main/install.sh | sh
+```
+
+It downloads the latest release, checks it and puts one file in `~/.local/bin`, without root. The same line updates it.
+It works on any Linux with cgroup v2, which is every current distribution with systemd, on x86_64 and ARM64.
+
+With Rust 1.94 or newer you can build it instead:
+
+```sh
+cargo install --locked --git https://github.com/victornoleto/telltop
+```
+
+Then start it:
+
+```sh
+telltop
+```
+
+The first start asks for your language and which AI to use, if any.
+
+## What it does
 
 - **Programs, not processes.** Thirty Chrome processes are one line. Open it to see what is inside: tabs, extensions,
   helpers, and every process with its PID.
 - **Honest memory.** Shared memory is counted once, so the numbers add up to what closing a program would give back.
 - **Explained by AI, if you want.** Works with Claude Code, Codex CLI, the Claude API, OpenRouter, OpenAI or a local
   Ollama. It is off until you choose one, and telltop is useful without it.
-- **Light.** 7 MB of memory and half a percent of one CPU thread, with 540 processes and a refresh every 2 seconds.
+- **Closes programs safely.** It says what you lose, asks first, and refuses what would take your session down.
+- **Three languages.** English, português and español, for the screen and for the explanations.
+- **Light.** 7 MB of memory and 0.6% of one CPU thread, with 570 processes and a refresh every 2 seconds.
+
+Press `Enter` on a program to see what is inside:
+
+![The detail of VS Code: what it is, what is lost by closing it, its parts with their memory, and its processes](docs/detail.png)
 
 Press `a` to ask how the machine is doing:
 
 ![A diagnosis: the machine is fine, VS Code weighs the most, and restarting it would free memory](docs/diagnosis.png)
 
-## Install
-
-```sh
-cargo install telltop
-```
-
-It needs Linux with cgroup v2 (any current distribution with systemd) and Rust 1.94 or newer to build.
-
-## Use
-
-```sh
-telltop                 # the first start asks which AI to use, if any
-telltop --once          # print the list and exit
-telltop --show-prompt   # print exactly what would be sent to the AI, without sending it
-```
+## Keys
 
 | Key | |
 | --- | --- |
@@ -42,34 +59,85 @@ telltop --show-prompt   # print exactly what would be sent to the AI, without se
 | `k` | close the program, or the process picked inside it |
 | `/` | filter by name or explanation |
 | `m` `c` | sort by memory or CPU |
+| `Esc` | go back, or open the menu |
 | `?` | help |
 | `q` | quit |
 
-## AI
+There are two more ways to use it:
 
-The configuration is in `~/.config/telltop/config.toml`:
+```sh
+telltop --once          # print the list and exit
+telltop --show-prompt   # print exactly what would be sent to the AI, without sending it
+```
+
+## Options
+
+`Esc` opens the menu, and the options are its first item. `←` `→` change a value and show it at once, `Enter` saves and
+closes, `Esc` brings back what you had.
+
+![The menu, with the telltop logo over the faded screen, and the items options, help and quit](docs/menu.png)
+
+![The options over the list: theme, language, refresh, provider and model](docs/options.png)
+
+There are eight themes. These are `dracula`, `nord`, `gruvbox`, `tokyo-night`, `mono` and `paper`. The other two are
+`telltop`, the one in the pictures above, and `terminal`, which uses the colours of your terminal.
+
+![Six screens, one for each theme](docs/themes.png)
+
+No theme says anything by colour alone, and every step of a graph is also lighter or darker than the one before.
+
+If the options say that your terminal does not announce exact colours, and you know that it has them, start telltop with
+`COLORTERM=truecolor`. That happens over SSH, which does not pass it on.
+
+## Configuration
+
+The options are saved in `~/.config/telltop/config.toml`. You can edit it too, and your comments stay:
 
 ```toml
-language = "pt-BR"   # language of the explanations
+language = "en"      # en, pt-BR or es
+theme = "telltop"
 refresh_ms = 2000
 
 [ai]
-provider = "openai-compatible"
-base_url = "https://openrouter.ai/api/v1"
+provider = "openrouter"
 model = "anthropic/claude-haiku-5.5"
-api_key_env = "OPENROUTER_API_KEY"   # the name of the variable, never the key
+
+# Your own list of models for the options, instead of the one that comes with telltop.
+[providers.openrouter]
+models = ["anthropic/claude-haiku-5.5", "qwen/qwen4-35b-a3b"]
 ```
 
-| `provider` | Uses | Needs |
-| --- | --- | --- |
-| `off` | names and descriptions already on your machine | nothing |
-| `anthropic` | Claude API | `ANTHROPIC_API_KEY`, or a login with the [`ant` CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart) |
-| `openai-compatible` | OpenRouter, OpenAI, Ollama and others | `base_url`, `model` and usually `api_key_env` |
-| `claude-cli` | the `claude` command installed on your machine | being signed in to it |
-| `codex-cli` | the `codex` command installed on your machine | being signed in to it |
+With any other `language`, such as `fr`, the explanations are in that language and the screen in English.
 
-An API key is the recommended way. The two CLI providers run a tool you installed, under your own account, limits and
-terms of use: check that those terms allow it.
+| `provider` | Uses | Needs | Models it comes with |
+| --- | --- | --- | --- |
+| `off` | names already on your machine | nothing | |
+| `claude-cli` | the `claude` command | being signed in to it | Claude Haiku 5.5, Sonnet 5.6, Opus 5.6, Fable 5.2 |
+| `codex-cli` | the `codex` command | being signed in to it | GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.3 Astra |
+| `anthropic` | Claude API | `ANTHROPIC_API_KEY`, or a login with the [`ant` CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart) | the same as `claude-cli` |
+| `openrouter` | OpenRouter | `OPENROUTER_API_KEY` | six, from Anthropic, OpenAI, Google and Qwen |
+| `openai` | OpenAI API | `OPENAI_API_KEY` | the same as `codex-cli` |
+| `ollama` | models on your machine | Ollama, with the model pulled | Qwen 3.5 and Gemma 4, small sizes |
+| `custom` | any server with the chat completions format | `base_url` and `models` | |
+
+The first model of each list is a small one, which is enough for this: explaining a program is an easy task. Which models
+you can use depends on your account.
+
+Every provider takes `models`, `base_url` and `api_key_env`, the name of the variable that holds the key and never the key
+itself. A server of your own looks like this:
+
+```toml
+[ai]
+provider = "custom"
+
+[providers.custom]
+base_url = "https://ai.example.org/v1"
+models = ["some-model"]
+api_key_env = "EXAMPLE_API_KEY"
+```
+
+The two command line providers run a tool that you installed, under your own account, limits and terms of use: check that
+those terms allow it. An API key is the safe choice.
 
 Explanations are kept in `~/.cache/telltop/apps.json`, so each program is asked about once.
 
@@ -93,12 +161,20 @@ A script is known by its file or folder name, so the name of a project can be se
 - Linux only.
 - Browser tabs have no title outside the browser, so they are counted and not named.
 - Memory of other users' processes is an estimate, because the kernel hides the exact figure.
+- `--help` and the errors of the command line are in English only.
 
-## Development
+## Uninstall
 
-`cargo test` runs everything. Tests use real processes that they start themselves, and never a real AI. The look is
-described in [DESIGN.md](DESIGN.md).
+```sh
+rm ~/.local/bin/telltop
+rm -r ~/.config/telltop ~/.cache/telltop
+```
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). The menu was inspired by [btop](https://github.com/aristocratos/btop) and
+[devtator](https://github.com/mateusgomst/devtator).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The pictures show an invented machine.

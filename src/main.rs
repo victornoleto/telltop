@@ -383,7 +383,7 @@ fn once(setup: &Setup) {
     let gb = |bytes: u64| format!("{:.1}", bytes as f64 / (1u64 << 30) as f64);
     let memory = fill(text.memory_of, &[&gb(snapshot.mem_used), &gb(snapshot.mem_total)]);
     _ = writeln!(out, "CPU {:.1}%  {memory}  {}\n", snapshot.cpu, ui::processes(snapshot.procs.len(), text));
-    _ = writeln!(out, "{:<28} {:>9} {:>6} {:>5}  {}", text.app, text.memory, "CPU", "PID", text.what);
+    _ = writeln!(out, "{:<28} {:>9} {:>6} {:>5}  {}", text.app, text.memory, "CPU", "PROCS", text.what);
     for app in &apps {
         let label = &labels[&app.id];
         let (name, what) = (ui::fit(&ui::clean(&label.name), 28), ui::clean(&label.what));

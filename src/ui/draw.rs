@@ -616,7 +616,7 @@ fn close_dialog(frame: &mut Frame, area: Rect, closing: &Closing, t: &Text, them
             &[("f", t.key_force), ("Esc", t.key_leave)]
         }
         (Stage::Failed(why), _) => {
-            lines = text(&fill(t.could_not_close, &[why]));
+            lines = text(&fill(t.could_not_close, &[why.trim_end_matches('.')]));
             &[("Esc", t.key_back)]
         }
     };
@@ -632,7 +632,10 @@ fn diagnosis(frame: &mut Frame, area: Rect, diagnosing: &Diagnosing, ui: &Ui, th
     let (lines, hints) = match &diagnosing.answer {
         Answer::Off => (text(t.diagnosis_off), vec![("Enter", t.key_options), ("Esc", t.key_back)]),
         Answer::Waiting => (text(t.diagnosis_waiting), vec![("Esc", t.key_cancel)]),
-        Answer::Failed(why) => (text(&fill(t.diagnosis_failed, &[why])), vec![("a", t.key_again), ("Esc", t.key_back)]),
+        Answer::Failed(why) => (
+            text(&fill(t.diagnosis_failed, &[why.trim_end_matches('.')])),
+            vec![("a", t.key_again), ("Esc", t.key_back)],
+        ),
         Answer::Ready(ready) => {
             let mut lines = text(&ready.summary);
             for (i, tip) in ready.suggestions.iter().enumerate() {

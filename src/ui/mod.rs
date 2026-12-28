@@ -1040,8 +1040,9 @@ pub mod tests {
         let Action::Diagnose(second) = press(&mut ui, KeyCode::Char('a'), now) else { panic!() };
         ui.diagnosed(first, Err("late".into()));
         assert!(!screen(&mut ui, 80, 24).contains("late"));
-        ui.diagnosed(second, Err("limit reached".into()));
-        assert!(screen(&mut ui, 80, 24).contains("limit reached"));
+        ui.diagnosed(second, Err("Limit reached.".into()));
+        let text = screen(&mut ui, 80, 24);
+        assert!(text.contains("Limit reached.") && !text.contains("reached.."), "{text}");
         assert!(matches!(press(&mut ui, KeyCode::Char('a'), now), Action::Diagnose(_)), "can try again");
     }
 
