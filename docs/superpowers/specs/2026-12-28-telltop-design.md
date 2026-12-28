@@ -22,7 +22,7 @@ Measured on an Ubuntu 24.04 desktop with 543 processes.
 | cgroups alone sort 543 processes into 118 groups | AI only names and explains. Grouping and measuring is code |
 | One browser: 5.8 GB as summed RSS, 2.5 GB as PSS | Use PSS. RSS counts shared memory once per process |
 | One language server is half of the editor's memory | Every program shows its heaviest **part** |
-| Reading PSS for 168 processes takes 131 ms | Read PSS in rotation, one fifth per tick |
+| Reading PSS for 168 processes takes 131 ms | Read PSS within 2 ms per tick, and follow the change in RSS in between |
 | `claude -p` with a JSON schema: 3.9 s | AI never runs in the draw loop, and answers are cached on disk |
 | Chromium children keep all arguments in one `argv` string | Search the joined command line, not `argv` items |
 
@@ -62,7 +62,7 @@ the rest.
 
 | Use | When | Sends | Gets back |
 | --- | --- | --- | --- |
-| Explain | A visible program is not cached, batches of up to 25 | Program identity | Name, sentence, effect of closing |
+| Explain | A program from 10 MB or 0.5% CPU is not cached: batches of 8, three at a time | Program identity | Name, sentence, effect of closing |
 | Diagnose | The `a` key | Totals, memory and CPU pressure, 15 heaviest | Summary and up to 3 suggestions, each tied to a program |
 
 - Cache: `~/.cache/telltop/apps.json`, keyed by identity, language and prompt version.

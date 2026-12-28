@@ -12,7 +12,7 @@ know, says what each one does, how much it weighs and what you lose by closing i
 - **Honest memory.** Shared memory is counted once, so the numbers add up to what closing a program would give back.
 - **Explained by AI, if you want.** Works with Claude Code, Codex CLI, the Claude API, OpenRouter, OpenAI or a local
   Ollama. It is off until you choose one, and telltop is useful without it.
-- **Light.** About as much CPU as btop at the same refresh rate, and 7 MB of memory.
+- **Light.** 7 MB of memory and half a percent of one CPU thread, with 540 processes and a refresh every 2 seconds.
 
 Press `a` to ask how the machine is doing:
 
