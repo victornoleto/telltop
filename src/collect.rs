@@ -128,6 +128,10 @@ impl Collector {
             snapshot.mem_used = mem.mem_total.saturating_sub(mem.mem_available.unwrap_or(mem.mem_free));
             snapshot.swap_total = mem.swap_total;
             snapshot.swap_used = mem.swap_total.saturating_sub(mem.swap_free);
+            // The kernel is not a process, so its memory goes to the parent of its threads.
+            if let Some(kthreadd) = snapshot.procs.iter_mut().find(|p| p.pid == 2 && p.comm == "kthreadd") {
+                kthreadd.mem = kernel_memory(&mem);
+            }
         }
         // Absent on kernels built without pressure information.
         snapshot.cpu_pressure = procfs::CpuPressure::current().map_or(0.0, |p| p.some.avg10);
@@ -329,6 +333,11 @@ fn rollup_memory(rollup: &str) -> Option<(u64, u64)> {
     Some((bytes("Pss:")?, bytes("SwapPss:").unwrap_or(0)))
 }
 
+/// What the kernel holds for itself, without the caches that it gives back when a program needs the room.
+fn kernel_memory(mem: &procfs::Meminfo) -> u64 {
+    [mem.s_unreclaim, mem.kernel_stack, mem.page_tables, mem.secondary_page_tables, mem.per_cpu].iter().flatten().sum()
+}
+
 fn cgroup_memory(stat: &str) -> u64 {
     stat.lines()
         .filter_map(|line| line.split_once(' '))
@@ -389,6 +398,26 @@ mod tests {
     fn cgroup_memory_leaves_the_page_cache_out() {
         assert_eq!(cgroup_memory("anon 1000\nfile 9000\nshmem 200\nanon_thp 5\n"), 1200);
         assert_eq!(cgroup_memory(""), 0);
+    }
+
+    #[test]
+    fn the_kernel_counts_what_only_it_can_use() {
+        let needed = "MemTotal: 9 kB\nMemFree: 9 kB\nBuffers: 9 kB\nCached: 9 kB\nSwapCached: 9 kB\nActive: 9 kB\n\
+            Inactive: 9 kB\nSwapTotal: 9 kB\nSwapFree: 9 kB\nDirty: 9 kB\nWriteback: 9 kB\nMapped: 9 kB\nSlab: 9 kB\n\
+            Committed_AS: 9 kB\nVmallocTotal: 9 kB\nVmallocUsed: 70 kB\nVmallocChunk: 0 kB\nSReclaimable: 9000 kB\n";
+        let kernel = |text: &str| kernel_memory(&procfs::Meminfo::from_read(text.as_bytes()).unwrap());
+        let own = "SUnreclaim: 500 kB\nKernelStack: 60 kB\nPageTables: 200 kB\nSecPageTables: 20 kB\nPercpu: 30 kB\n";
+        assert_eq!(kernel(&format!("{needed}{own}")), 810 << 10, "caches are given back when a program needs them");
+        assert_eq!(kernel(needed), 0, "an old kernel that does not say");
+    }
+
+    #[test]
+    fn the_memory_of_the_kernel_is_with_the_parent_of_its_threads() {
+        let snapshot = Collector::new().sample();
+        // Inside a container, process 2 can be anything.
+        if let Some(kthreadd) = snapshot.procs.iter().find(|p| p.pid == 2 && p.comm == "kthreadd") {
+            assert!(kthreadd.mem > 10 << 20, "{}", kthreadd.mem);
+        }
     }
 
     #[test]
