@@ -26,7 +26,8 @@ pub struct LocalNames {
     asked: HashMap<String, Label>,
     /// The image each container runs, by app id.
     images: HashMap<String, String>,
-    /// The ports of this machine that lead to each container, by app id.
+    /// The ports of this machine that lead to each container, by app id, as they were when it was first seen. One that
+    /// restarts on another random port keeps the old one here: to follow it, ask again with the ports.
     pub ports: HashMap<String, Vec<u16>>,
     text: &'static Text,
     /// False when the texts are in English because telltop does not speak the language of the user.

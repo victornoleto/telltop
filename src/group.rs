@@ -14,8 +14,9 @@ pub struct Proc {
     pub uid: u32,
     /// Raw `tty_nr` from `/proc/<pid>/stat`, 0 when there is none.
     pub tty: i32,
-    /// Seconds since the last key in its terminal, or since it started when that is less.
-    pub untouched: Option<u64>,
+    /// Seconds since anything was typed or shown in its terminal, or since it started when that is less. Only for a
+    /// program that waits for keys there.
+    pub unused: Option<u64>,
     pub comm: String,
     pub exe: Option<String>,
     pub args: Vec<String>,
@@ -52,8 +53,8 @@ pub struct App {
     pub openers: Vec<String>,
     /// Seconds since the oldest process started.
     pub age: u64,
-    /// Seconds since the last key in any of its terminals, when it was left alone.
-    pub untouched: Option<u64>,
+    /// Seconds since anything was typed or shown in any of its terminals, when it was left alone.
+    pub unused: Option<u64>,
     pub cpu: f64,
     /// Bytes, in RAM and in swap.
     pub mem: u64,
@@ -68,7 +69,7 @@ pub struct Part {
     pub key: String,
     pub pids: Vec<i32>,
     /// As in `App`, for the sessions in a folder.
-    pub untouched: Option<u64>,
+    pub unused: Option<u64>,
     pub cpu: f64,
     pub mem: u64,
 }
@@ -91,7 +92,7 @@ pub enum Weight {
 pub const HIGH_CPU: f64 = 15.0;
 /// Percent of the machine below which a program is doing next to nothing.
 const AT_REST: f64 = 0.5;
-/// Seconds without a key from which a terminal was left alone.
+/// Seconds without anything typed or shown from which a program was left alone.
 const LEFT_ALONE: u64 = 3600;
 
 impl App {
@@ -173,7 +174,7 @@ pub fn group(procs: &[Proc], cgroup_mem: &HashMap<String, (u64, u64)>) -> Vec<Ap
                 roots: sorted(roots.iter().map(|p| p.pid)),
                 openers: if kind_of(id) == Kind::Program { openers(&roots, &by_pid, &id_of) } else { Vec::new() },
                 age: members.iter().map(|p| p.age).max().unwrap_or(0),
-                untouched: untouched(&roots, members.iter().map(|p| p.cpu).sum()),
+                unused: unused(&roots, members.iter().map(|p| p.cpu).sum()),
             }
         })
         .collect();
@@ -196,9 +197,9 @@ fn openers(roots: &[&Proc], by_pid: &HashMap<i32, &Proc>, id_of: &HashMap<i32, S
     openers.into_iter().map(|(id, _)| id.to_string()).collect()
 }
 
-/// Seconds since the last key in any of these sessions, when they were left alone and nothing is going on in them.
-fn untouched(sessions: &[&Proc], cpu: f64) -> Option<u64> {
-    let last: Option<Vec<u64>> = sessions.iter().map(|p| p.untouched).collect();
+/// Seconds since anything was typed or shown in these sessions, when they were left alone and nothing is going on in them.
+fn unused(sessions: &[&Proc], cpu: f64) -> Option<u64> {
+    let last: Option<Vec<u64>> = sessions.iter().map(|p| p.unused).collect();
     last?.into_iter().min().filter(|last| *last >= LEFT_ALONE && cpu < AT_REST)
 }
 
@@ -482,7 +483,7 @@ fn parts(kind: Kind, members: &[&Proc], roots: &[&Proc]) -> Vec<Part> {
     let mut parts: Vec<Part> = parts.into_values().collect();
     for part in parts.iter_mut().filter(|part| part.folder().is_some()) {
         let sessions: Vec<&Proc> = roots.iter().copied().filter(|root| part.pids.contains(&root.pid)).collect();
-        part.untouched = untouched(&sessions, part.cpu);
+        part.unused = unused(&sessions, part.cpu);
     }
     parts.sort_by(|a, b| b.mem.cmp(&a.mem).then_with(|| a.key.cmp(&b.key)));
     parts
@@ -911,26 +912,26 @@ mod tests {
     #[test]
     fn a_session_left_alone_for_an_hour_says_so() {
         let scope = format!("{APP}run-1.scope");
-        let session = |pid, folder: &str, untouched| Proc {
+        let session = |pid, folder: &str, unused| Proc {
             cwd: Some(folder.into()),
-            untouched,
+            unused,
             ..tty(p(pid, 900, "claude", &["claude"], &scope), PTS1)
         };
         let busy = |proc: Proc, cpu| Proc { cpu, ..proc };
-        let untouched = |procs: Vec<Proc>| app_of(&run(procs), 200).untouched;
-        assert_eq!(untouched(vec![session(200, "~/a", Some(3599))]), None);
-        assert_eq!(untouched(vec![busy(session(200, "~/a", Some(3600)), 0.4)]), Some(3600));
-        assert_eq!(untouched(vec![busy(session(200, "~/a", Some(3600)), 0.5)]), None, "it works on its own");
+        let unused = |procs: Vec<Proc>| app_of(&run(procs), 200).unused;
+        assert_eq!(unused(vec![session(200, "~/a", Some(3599))]), None);
+        assert_eq!(unused(vec![busy(session(200, "~/a", Some(3600)), 0.4)]), Some(3600));
+        assert_eq!(unused(vec![busy(session(200, "~/a", Some(3600)), 0.5)]), None, "it works on its own");
         let two = |other| vec![session(200, "~/a", Some(9000)), session(201, "~/a", other)];
-        assert_eq!(untouched(two(Some(4000))), Some(4000), "the last key in any of them");
-        assert_eq!(untouched(two(None)), None, "one of them has no terminal");
+        assert_eq!(unused(two(Some(4000))), Some(4000), "the last one that was used");
+        assert_eq!(unused(two(None)), None, "one of them does not wait for keys");
 
         let mut procs: Vec<Proc> = [(200, "~/a", 18_000), (210, "~/b", 18_000), (220, "~/c", 60)]
             .map(|(pid, folder, last)| session(pid, folder, Some(last)))
             .into();
         procs.push(busy(p(211, 210, "node", &["node", "/srv/tool.js"], &scope), 0.5));
         let apps = run(procs);
-        let mut parts: Vec<_> = app_of(&apps, 200).parts.iter().map(|p| (p.key.as_str(), p.untouched)).collect();
+        let mut parts: Vec<_> = app_of(&apps, 200).parts.iter().map(|p| (p.key.as_str(), p.unused)).collect();
         parts.sort_unstable();
         assert_eq!(parts, [("folder:~/a", Some(18_000)), ("folder:~/b", None), ("folder:~/c", None)]);
     }

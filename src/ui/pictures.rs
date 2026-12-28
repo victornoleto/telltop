@@ -21,8 +21,8 @@ const APPS: [(&str, u64, f64); 25] = [
     ("service:org.gnome.Shell@wayland", 282, 1.3),
     ("container:photos-cache", 210, 0.2),
     ("desktop:org.gnome.Nautilus", 164, 0.1),
-    ("program:vite", 152, 0.1),
-    ("service:localsearch-3", 121, 0.0),
+    ("program:vite", 152, 1.2),
+    ("program:nvim", 121, 0.0),
     ("service:docker", 96, 0.4),
     ("desktop:org.gnome.Ptyxis", 88, 0.7),
     ("service:packagekit", 74, 0.0),
@@ -83,10 +83,10 @@ fn invented() -> Ui {
         part("folder:~/blog", 251, 0.4, 6203..6205),
         part("folder:~/recipes", 182, 0.3, 6205..6206),
     ];
-    apps[2].parts[1].untouched = Some(5 * 3600);
+    apps[2].parts[1].unused = Some(5 * 3600);
     apps[2].openers = vec!["desktop:code".into(), "desktop:org.gnome.Ptyxis".into()];
-    let vite = apps.iter_mut().find(|app| app.id == "program:vite").unwrap();
-    vite.untouched = Some(4 * 3600);
+    let vim = apps.iter_mut().find(|app| app.id == "program:nvim").unwrap();
+    vim.unused = Some(4 * 3600);
     let editor = "/usr/share/code/code";
     let procs: Vec<Proc> = [
         (4210, 1790, 1.9, "/home/ana/.vscode/extensions/ms-python.vscode-pylance/dist/server.js --stdio"),

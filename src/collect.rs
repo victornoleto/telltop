@@ -3,6 +3,8 @@
 use crate::group::{Proc, container_id, system_service};
 use procfs::process::Stat;
 use procfs::{Current, CurrentSI, FromRead};
+use rustix::fs::{Mode, OFlags};
+use rustix::termios::{LocalModes, tcgetattr};
 use rustix::time::{ClockId, clock_gettime};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -189,7 +191,7 @@ impl Collector {
             proc.tty = stat.tty_nr;
             // Below zero for one that has just started, and then this gives 0.
             proc.age = (uptime - stat.starttime as f64 / hz) as u64;
-            proc.untouched = last_key(pid, &stat).map(|ago| ago.min(proc.age));
+            proc.unused = quiet_for(pid, &stat).map(|ago| ago.min(proc.age));
             proc.comm = stat.comm;
             if let Some(elapsed) = elapsed {
                 let used = ticks.saturating_sub(known.ticks) as f64 / hz;
@@ -308,13 +310,26 @@ fn read_stat(pid: i32) -> Option<Stat> {
     Stat::from_read(&buffer[..n]).ok()
 }
 
-/// Seconds since a program last read what was typed in the terminal of this process. The way through its own root finds
-/// the right one also in a sandbox, which has terminals of its own with the same numbers.
-fn last_key(pid: i32, stat: &Stat) -> Option<u64> {
+/// Seconds since anything was typed or shown in the terminal of a program that waits for keys there. Nothing for a server,
+/// a tunnel or a window that was started in a terminal: people use those without a single key.
+fn quiet_for(pid: i32, stat: &Stat) -> Option<u64> {
     // The major number of the pseudo terminals. The other one is their name.
     let (136, terminal) = stat.tty_nr() else { return None };
-    let read = fs::metadata(format!("/proc/{pid}/root/dev/pts/{terminal}")).ok()?.accessed().ok()?;
-    Some(read.elapsed().map_or(0, |ago| ago.as_secs()))
+    // Keys only get to the programs in front.
+    if stat.pgrp != stat.tpgid {
+        return None;
+    }
+    // The way through its own root finds the right one also in a sandbox, which has terminals of its own with the same
+    // numbers.
+    let terminal = format!("/proc/{pid}/root/dev/pts/{terminal}");
+    let flags = OFlags::RDONLY | OFlags::NOCTTY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let terminal = File::from(rustix::fs::open(terminal, flags, Mode::empty()).ok()?);
+    if tcgetattr(&terminal).ok()?.local_modes.contains(LocalModes::ICANON) {
+        return None;
+    }
+    let times = terminal.metadata().ok()?;
+    let last = times.accessed().ok()?.max(times.modified().ok()?);
+    Some(last.elapsed().map_or(0, |ago| ago.as_secs()))
 }
 
 /// A process that already ended counts as root's: the safe side, because telltop never signals those.
@@ -408,6 +423,7 @@ fn disks() -> Vec<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustix::process::{Pid, Signal, kill_process};
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
@@ -488,24 +504,39 @@ mod tests {
     }
 
     #[test]
-    fn the_last_key_typed_in_a_terminal_is_known() {
-        // `script` opens a terminal, and this one was last used five hours ago.
-        let inside = "touch -a -d '5 hours ago' $(tty); exec sleep 31";
-        let mut child = Command::new("script")
-            .args(["-qc", inside, "/dev/null"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+    fn only_a_program_that_waits_for_keys_can_be_unused() {
+        // `script` opens a terminal, where nothing was typed or shown for five hours.
+        let quiet = "touch -d '5 hours ago' $(tty)";
+        let cases = [
+            ("61", format!("stty -icanon; {quiet}; exec sleep 61")),
+            ("62", format!("stty icanon; {quiet}; exec sleep 62")),
+            ("63", format!("stty -icanon; {quiet}; set -m; sleep 63 & wait")),
+            ("64", "stty -icanon; touch -a -d '5 hours ago' $(tty); exec sleep 64".into()),
+            ("65", "stty -icanon; touch -m -d '5 hours ago' $(tty); exec sleep 65".into()),
+        ];
+        let mut terminals = cases.each_ref().map(|(_, inside)| {
+            let mut script = Command::new("script");
+            script.args(["-qc", inside, "/dev/null"]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap()
+        });
+        std::thread::sleep(Duration::from_secs(1));
         let snapshot = Collector::new().sample();
-        let typed = snapshot.procs.iter().find(|p| p.args == ["sleep", "31"]).expect("runs in the terminal");
-        let last = last_key(typed.pid, &read_stat(typed.pid).unwrap());
-        child.kill().unwrap();
-        child.wait().unwrap();
-        assert!(last.is_some_and(|ago| (18_000..18_010).contains(&ago)), "{last:?}");
-        assert!(typed.untouched.is_some_and(|ago| ago < 5), "it was not there before: {:?}", typed.untouched);
-        assert_eq!(snapshot.procs.iter().find(|p| p.pid == 1).unwrap().untouched, None, "has no terminal");
+        let last = cases.each_ref().map(|(seconds, _)| {
+            let sleep = snapshot.procs.iter().find(|p| p.args == ["sleep", seconds]).expect("runs in its terminal");
+            assert!(sleep.unused.is_none_or(|ago| ago < 5), "not before it started: {:?}", sleep.unused);
+            let last = quiet_for(sleep.pid, &read_stat(sleep.pid).unwrap());
+            // Ends its terminal too. The other way around, the one in the background would stay.
+            kill_process(Pid::from_raw(sleep.pid).unwrap(), Signal::KILL).unwrap();
+            last
+        });
+        for terminal in &mut terminals {
+            terminal.wait().unwrap();
+        }
+        assert!(last[0].is_some_and(|ago| (18_000..18_010).contains(&ago)), "{last:?}");
+        assert_eq!(last[1], None, "reads whole lines, if anything, as a server does");
+        assert_eq!(last[2], None, "in the background, where no key gets to it");
+        assert!(last[3].is_some_and(|ago| ago < 60), "it wrote something: {last:?}");
+        assert!(last[4].is_some_and(|ago| ago < 60), "somebody typed: {last:?}");
+        assert_eq!(snapshot.procs.iter().find(|p| p.pid == 1).unwrap().unused, None, "has no terminal");
     }
 
     #[test]

@@ -369,7 +369,7 @@ fn app_row(app: &App, ui: &Ui, columns: &Columns, theme: &Theme) -> Line<'static
 
     let what = if label.what.is_empty() { kind_text(app, ui.text) } else { label.what };
     let width = |text: &str| Span::raw(text).width();
-    // How much of the explanation a remark has to leave. That nobody has touched it matters more than the explanation.
+    // How much of the explanation a remark has to leave. That nobody uses it matters more than the explanation.
     let (what, least) = match ui.wanted_ports(app) {
         // The port is what the user looks for, so it stays whole and the explanation gets what is left.
         Some(ports) => {
@@ -377,7 +377,7 @@ fn app_row(app: &App, ui: &Ui, columns: &Columns, theme: &Theme) -> Line<'static
             let left = columns.what.saturating_sub(width(&port) + GAP);
             (if left < 8 { port } else { port + &gap + &fit(&what, left) }, columns.what)
         }
-        None if app.untouched.is_some() => (what, 12),
+        None if app.unused.is_some() => (what, 12),
         None if columns.what >= 40 => (what, columns.what / 2),
         None => (what, columns.what),
     };
@@ -441,8 +441,8 @@ fn kind_text(app: &App, text: &Text) -> String {
 /// What to know about a program in a few words. First that it was left alone, because that alone decides what to do with
 /// it. Then swap, which is not memory in use.
 fn remark(app: &App, ui: &Ui) -> Option<String> {
-    if let Some(ago) = app.untouched {
-        return Some(fill(ui.text.untouched, &[&roughly(ago)]));
+    if let Some(ago) = app.unused {
+        return Some(fill(ui.text.unused, &[&roughly(ago)]));
     }
     let share = app.swap_share();
     if share >= 40.0 && app.swap >= 50 << 20 {
@@ -524,11 +524,11 @@ fn detail(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme, focused: bo
     frame.render_widget(Paragraph::new(lines).scroll((ui.detail_scroll as u16, 0)), inner);
 }
 
-/// `Running for 6h 12min. Nobody has touched it for 5h. Opened by Visual Studio Code.`
+/// `Running for 6h 12min. Unused for 5h. Opened by Visual Studio Code.`
 fn origin(app: &App, ui: &Ui) -> String {
     let mut sentences = vec![fill(ui.text.running, &[&lasted(app.age)])];
-    if let Some(ago) = app.untouched {
-        sentences.push(fill(ui.text.untouched_note, &[&roughly(ago)]));
+    if let Some(ago) = app.unused {
+        sentences.push(fill(ui.text.unused_note, &[&roughly(ago)]));
     }
     let openers: Vec<String> = app.openers.iter().filter_map(|id| Some(ui.label(ui.app(id)?).name)).collect();
     if !openers.is_empty() {
@@ -592,8 +592,8 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
             spans.push(Span::raw(format!("  {}", numbers(part.mem, part.cpu))));
             lines.push(Line::from(spans));
             let what = ui.labels.get(&format!("{}/{}", app.id, part.key)).map(|label| label.what.clone());
-            let untouched = part.untouched.map(|ago| fill(t.untouched, &[&roughly(ago)]));
-            if let Some(note) = what.or(untouched) {
+            let unused = part.unused.map(|ago| fill(t.unused, &[&roughly(ago)]));
+            if let Some(note) = what.or(unused) {
                 lines.push(Line::styled(fit(&format!("  {note}"), width), theme.dim()));
             }
         }

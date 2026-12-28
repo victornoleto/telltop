@@ -39,8 +39,8 @@ The first start asks for your language and which AI to use, if any.
   shares one row.
 - **Honest memory.** Shared memory is counted once, and what sits in swap is counted too, so a number is what closing the
   program would give back.
-- **Since when, and opened where.** How long a program has been running, the terminal or editor you opened it in, and the
-  sessions that nobody has touched for hours.
+- **Since when, and opened where.** How long a program has been running, the terminal or editor you opened it in, and what
+  has been waiting for you in a terminal for hours.
 - **Finds who is on a port.** Press `/` and type `:3000` to see what holds that port, or only `:` for everything that
   listens. Services and containers too, without root.
 - **Explained without AI.** It knows more than 300 common programs: what each one is, and what you lose by closing it.
@@ -53,7 +53,7 @@ The first start asks for your language and which AI to use, if any.
 From 150 columns on, the detail of the selected program stays beside the list, as above. On a smaller terminal, or to pick
 one of its processes, press `Enter`:
 
-![The detail of Claude Code: what it is, what is lost by closing it, that it has been running for 6 hours and was opened in VS Code and in a terminal, its ports, its sessions by folder, one of them untouched for 5 hours, and its processes](docs/detail.png)
+![The detail of Claude Code: what it is, what is lost by closing it, that it has been running for 6 hours and was opened in VS Code and in a terminal, its ports, its sessions by folder, one of them unused for 5 hours, and its processes](docs/detail.png)
 
 With an AI, press `a` to ask what would make a difference:
 
@@ -155,7 +155,7 @@ knows are not asked about at all.
 ### What is sent
 
 Names of programs, services, container images, extensions and scripts, the path of programs installed by the system, and,
-for a diagnosis, how much each one uses, how long it has been running and for how long nobody has touched it. **Never**
+for a diagnosis, how much each one uses, how long it has been running and for how long it has been unused. **Never**
 command line arguments, environment variables, the folders that programs work in, their ports, where you opened them,
 container names, window titles or your user, home folder and machine names. `telltop --show-prompt` prints all of it.
 

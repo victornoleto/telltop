@@ -316,7 +316,7 @@ pub fn diagnose_prompt(
                 "cpu_percent": tenth(app.cpu),
                 "processes": app.pids.len(),
                 "running_for": lasted(app.age),
-                "untouched_for": app.untouched.map(roughly),
+                "unused_for": app.unused.map(roughly),
                 "heaviest_part": heaviest.map(|part| json!({
                     "name": redact(part.key.trim_start_matches("extension:"), owner),
                     "percent_of_program": percent(part.mem, app.parts.iter().map(|p| p.mem).sum()),
@@ -342,7 +342,7 @@ pub fn diagnose_prompt(
         \x20 id: the program. action: close, restart or keep. why: one sentence, up to 140 characters, with the number behind it.\n\
         Waiting near 0 means that no program is held back: memory in use is not a problem by itself.\n\
         memory of a program includes in_swap, the part that it has not used for a while and that sits on disk.\n\
-        untouched_for: the user has not typed in its terminal for this long, and it is at rest. It may be forgotten.\n\
+        unused_for: it waits for the user in a terminal, where nothing was typed or shown for this long. It may be forgotten.\n\
         cpu_percent is a share of the whole machine.\n\n\
         {machine}"
     );
@@ -447,7 +447,7 @@ pub mod tests {
         procs[2].swap = 700 * MB;
         for (pid, folder) in [(36, "~/clients/acme"), (37, "/srv/secret-plan")] {
             let session = procs.iter_mut().find(|p| p.pid == pid).unwrap();
-            (session.cwd, session.age, session.untouched) = (Some(folder.into()), 22_320, Some(18_600));
+            (session.cwd, session.age, session.unused) = (Some(folder.into()), 22_320, Some(18_600));
         }
         let apps = group(&procs, &HashMap::new());
         let snapshot = Snapshot {
@@ -552,9 +552,9 @@ pub mod tests {
         let of = |id: &str, field: &str| programs[ids.iter().position(|known| known == id).unwrap()][field].clone();
         let editor = "desktop:com.example.Editor";
         assert_eq!((of(editor, "memory"), of(editor, "in_swap")), (json!("1.1 GB"), json!("700 MB")));
-        assert_eq!(of(editor, "untouched_for"), Value::Null);
+        assert_eq!(of(editor, "unused_for"), Value::Null);
         assert_eq!(of("program:agent", "running_for"), "6h 12min");
-        assert_eq!(of("program:agent", "untouched_for"), "5h");
+        assert_eq!(of("program:agent", "unused_for"), "5h");
         assert_eq!(machine["time_waiting_for_disk_percent"], 61.5);
 
         // A folder, a port or who opened a program stays here, so a new field has to be a decision.
@@ -576,7 +576,7 @@ pub mod tests {
                     "name",
                     "processes",
                     "running_for",
-                    "untouched_for"
+                    "unused_for"
                 ]
             );
         }

@@ -49,11 +49,11 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
 - Cards below it: CPU, memory, disk. A history graph takes whatever height is left, so no card has a hole.
 - Apps below, full width. From 150 columns on, the detail of the selected program sits beside the list.
 - With the detail beside it, the list has 34 columns for an explanation. After it, dimmed, comes one remark, the first of
-  these that holds: `untouched for 5h`, `43% in swap`, or the part or folder with at least 40% of the memory.
-- In a narrow list a remark shows only where the explanation stays whole. The exception is `untouched for 5h`, which may cut
+  these that holds: `unused for 5h`, `43% in swap`, or the part or folder with at least 40% of the memory.
+- In a narrow list a remark shows only where the explanation stays whole. The exception is `unused for 5h`, which may cut
   it to 12 columns, because it alone decides what to do with the program.
-- Untouched means no key for an hour in any of its terminals, with the program at rest. It does not say idle: a download
-  needs no keys.
+- Unused is said only of a program that waits for keys in a terminal, after an hour in which nothing was typed, shown or
+  computed there. A server, a tunnel or a window that was started in a terminal may be in use without any of that.
 - A filter that starts with `:` is about ports. The port then leads the row and is never cut.
 - Programs under 10 MB and 0.5% of CPU share the last row, so that every other row is worth reading. `Enter` shows and
   hides them, and the filter always finds them.

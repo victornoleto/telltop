@@ -923,7 +923,7 @@ pub mod tests {
         for text in Text::ALL {
             let mut ui = Ui::new(ME, Config { language: text.tag.into(), ..Default::default() });
             let now = Instant::now();
-            ui.update(reading(vec![App { untouched: Some(23 * 3600), ..app("program:db", 300, 0.0) }]), now);
+            ui.update(reading(vec![App { unused: Some(23 * 3600), ..app("program:db", 300, 0.0) }]), now);
             ui.listening(HashMap::from([("program:db".to_string(), vec![22199, 33305, 33965, 35035, 47197])]), now);
             press(&mut ui, KeyCode::Char('/'), now);
             press(&mut ui, KeyCode::Char(':'), now);
@@ -936,10 +936,10 @@ pub mod tests {
     }
 
     #[test]
-    fn that_nobody_touches_a_program_may_cut_its_explanation() {
+    fn that_nobody_uses_a_program_may_cut_its_explanation() {
         for text in Text::ALL {
             let mut ui = Ui::new(ME, Config { language: text.tag.into(), ..Default::default() });
-            let agent = App { untouched: Some(23 * 3600), ..app("program:agent", 1000, 0.0) };
+            let agent = App { unused: Some(23 * 3600), ..app("program:agent", 1000, 0.0) };
             ui.update(reading(vec![agent]), Instant::now());
             // As long as they get in the catalogue.
             let label = Label { name: "Agent".into(), what: "explained ".repeat(4)[..34].into(), ..Default::default() };
@@ -947,12 +947,7 @@ pub mod tests {
             for (width, shows) in [(60, false), (80, false), (90, true), (100, true), (120, true), (160, true)] {
                 let screen = screen(&mut ui, width, 30);
                 let row = screen.lines().find(|l| l.contains("▸ Agent")).unwrap();
-                assert_eq!(
-                    row.contains(&fill(text.untouched, &["23h"])),
-                    shows,
-                    "{width} columns, {}: {row}",
-                    text.tag
-                );
+                assert_eq!(row.contains(&fill(text.unused, &["23h"])), shows, "{width} columns, {}: {row}", text.tag);
                 assert!(row.contains("explained"), "{row}");
             }
         }
@@ -1254,9 +1249,9 @@ pub mod tests {
 
     #[test]
     fn a_program_that_nobody_touches_says_so() {
-        let session = |folder: &str, untouched| Part { untouched, ..part(&format!("folder:{folder}"), vec![1], 500) };
-        let agent = |untouched| App {
-            untouched,
+        let session = |folder: &str, unused| Part { unused, ..part(&format!("folder:{folder}"), vec![1], 500) };
+        let agent = |unused| App {
+            unused,
             swap: 700 << 20,
             parts: vec![session("~/old", Some(18_600)), session("~/new", None)],
             ..app("program:agent", 1000, 0.0)
@@ -1265,15 +1260,15 @@ pub mod tests {
         let (mut ui, now) = started(vec![agent(None)]);
         assert!(row(&mut ui).contains("70% in swap"), "{}", row(&mut ui));
         ui.update(reading(vec![agent(Some(18_600))]), now);
-        assert!(row(&mut ui).contains("  untouched for 5h  "), "in whole hours: {}", row(&mut ui));
+        assert!(row(&mut ui).contains("  unused for 5h  "), "in whole hours: {}", row(&mut ui));
 
         press(&mut ui, KeyCode::Enter, now);
         let text = screen(&mut ui, 60, 40);
-        assert!(text.contains("Nobody has touched it for 5h."), "{text}");
+        assert!(text.contains("Unused for 5h."), "{text}");
         let lines: Vec<&str> = text.lines().collect();
         let below = |folder: &str| lines[1 + lines.iter().position(|l| l.contains(&format!("│ {folder}  "))).unwrap()];
-        assert!(below("old").contains("│   untouched for 5h  "), "{text}");
-        assert!(!below("new").contains("untouched"), "{text}");
+        assert!(below("old").contains("│   unused for 5h  "), "{text}");
+        assert!(!below("new").contains("unused"), "{text}");
     }
 
     #[test]

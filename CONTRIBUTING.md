@@ -42,8 +42,9 @@ that too. The kernel has what `/proc/meminfo` says that it holds and cannot give
 enough to find the service. Docker holds the ports of its containers, so `docker ps` says whose they are. Asking takes
 about 35 ms, so it happens every 30 seconds, and with every reading while the filter is about ports.
 
-**Untouched.** The access time of `/dev/pts/N` is the last time that a program read a key there, which is what `w` shows as
-idle. Output does not count.
+**Unused.** The times of `/dev/pts/N` are those of the last key that a program read there and of the last thing it wrote.
+They only mean something for a program that waits for keys: one in front of its terminal, which hands over each key and not
+whole lines.
 
 ## Rules that do not bend
 
