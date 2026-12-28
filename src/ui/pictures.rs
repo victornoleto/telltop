@@ -46,6 +46,7 @@ fn invented() -> Ui {
         pids: pids.collect(),
         cpu,
         mem: mb << 20,
+        ..Default::default()
     };
     let mut apps: Vec<App> = APPS.iter().map(|(id, mem, cpu)| app(id, *mem, *cpu)).collect();
     apps.extend((0..LIGHT_ONES).map(|i| app(&format!("service:light-{i}"), 1 + i % 5, 0.0)));

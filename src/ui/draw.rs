@@ -425,13 +425,22 @@ fn kind_text(app: &App, text: &Text) -> String {
     format!("{kind}, {}", processes(app.pids.len(), text))
 }
 
-/// What explains the memory of a program in a few words. Swap comes first, because it is not memory in use.
+/// What to know about a program in a few words. First that it was left alone, because that alone decides what to do with
+/// it. Then swap, which is not memory in use.
 fn remark(app: &App, ui: &Ui) -> Option<String> {
+    if let Some(ago) = app.untouched {
+        return Some(fill(ui.text.untouched, &[&in_hours(ago)]));
+    }
     let share = app.swap_share();
     if share >= 40.0 && app.swap >= 50 << 20 {
         return Some(fill(ui.text.in_swap, &[&format!("{share:.0}")]));
     }
     main_part(app, ui)
+}
+
+/// Without the minutes, so that the text rests.
+fn in_hours(seconds: u64) -> String {
+    lasted(seconds - seconds % 3600)
 }
 
 /// `52% vscode-pylance`, or `88% in my-project`, when one part explains most of the memory.
@@ -507,15 +516,17 @@ fn detail(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme, focused: bo
     frame.render_widget(Paragraph::new(lines).scroll((ui.detail_scroll as u16, 0)), inner);
 }
 
-/// `Running for 6h 12min. Opened by Visual Studio Code.`
+/// `Running for 6h 12min. Nobody has touched it for 5h. Opened by Visual Studio Code.`
 fn origin(app: &App, ui: &Ui) -> String {
-    let mut text = fill(ui.text.running, &[&lasted(app.age)]);
+    let mut sentences = vec![fill(ui.text.running, &[&lasted(app.age)])];
+    if let Some(ago) = app.untouched {
+        sentences.push(fill(ui.text.untouched_note, &[&in_hours(ago)]));
+    }
     let openers: Vec<String> = app.openers.iter().filter_map(|id| Some(ui.label(ui.app(id)?).name)).collect();
     if !openers.is_empty() {
-        text += " ";
-        text += &fill(ui.text.opened_by, &[&listed(&openers, ui.text)]);
+        sentences.push(fill(ui.text.opened_by, &[&listed(&openers, ui.text)]));
     }
-    text
+    sentences.join(" ")
 }
 
 /// Also says which line holds the picked process.
@@ -563,8 +574,10 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
             spans.extend(meter(share, bar, Tone::Memory, theme));
             spans.push(Span::raw(format!("  {}", numbers(part.mem, part.cpu))));
             lines.push(Line::from(spans));
-            if let Some(label) = ui.labels.get(&format!("{}/{}", app.id, part.key)) {
-                lines.push(Line::styled(fit(&format!("  {}", label.what), width), theme.dim()));
+            let what = ui.labels.get(&format!("{}/{}", app.id, part.key)).map(|label| label.what.clone());
+            let untouched = part.untouched.map(|ago| fill(t.untouched, &[&in_hours(ago)]));
+            if let Some(note) = what.or(untouched) {
+                lines.push(Line::styled(fit(&format!("  {note}"), width), theme.dim()));
             }
         }
     }

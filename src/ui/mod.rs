@@ -699,7 +699,13 @@ impl Ui {
 
 /// The light programs as one, with a part for each. Give the heaviest first.
 fn gather(light: &[&App]) -> App {
-    let part = |app: &&App| Part { key: app.id.clone(), pids: app.pids.clone(), cpu: app.cpu, mem: app.mem };
+    let part = |app: &&App| Part {
+        key: app.id.clone(),
+        pids: app.pids.clone(),
+        cpu: app.cpu,
+        mem: app.mem,
+        ..Default::default()
+    };
     let mut pids: Vec<i32> = light.iter().flat_map(|app| app.pids.iter().copied()).collect();
     pids.sort_unstable();
     App {
@@ -736,6 +742,9 @@ pub mod tests {
     pub fn app(id: &str, mem_mb: u64, cpu: f64) -> App {
         let kind = if id.starts_with("desktop:") { Kind::Desktop } else { Kind::Program };
         App { id: id.into(), kind, pids: vec![1], roots: vec![1], cpu, mem: mem_mb << 20, ..Default::default() }
+    }
+    pub fn part(key: &str, pids: Vec<i32>, mem_mb: u64) -> Part {
+        Part { key: key.into(), pids, mem: mem_mb << 20, ..Default::default() }
     }
     pub fn reading(apps: Vec<App>) -> Arc<Reading> {
         let snapshot = Snapshot {
@@ -975,10 +984,7 @@ pub mod tests {
     #[test]
     fn a_row_says_name_explanation_numbers_and_weight_in_words() {
         let mut editor = app("desktop:editor", 3686, 1.2);
-        editor.parts = vec![
-            Part { key: "extension:ms-python.vscode-pylance".into(), pids: vec![2], cpu: 1.0, mem: 1900 << 20 },
-            Part { key: "main".into(), pids: vec![1], cpu: 0.2, mem: 1786 << 20 },
-        ];
+        editor.parts = vec![part("extension:ms-python.vscode-pylance", vec![2], 1900), part("main", vec![1], 1786)];
         let (mut ui, _) = started(vec![editor, app("program:small", 20, 0.0)]);
         ui.labels.insert(
             "desktop:editor".into(),
@@ -994,7 +1000,6 @@ pub mod tests {
 
     #[test]
     fn the_sessions_of_a_program_are_told_apart_by_folder() {
-        let part = |key: &str, pids: Vec<i32>, mb: u64| Part { key: key.into(), pids, cpu: 0.0, mem: mb << 20 };
         let mut agent = app("program:agent", 1000, 0.0);
         agent.parts = vec![part("folder:~/work/my\u{202e}site", vec![2, 3], 880), part("folder:~", vec![4], 120)];
         let (mut ui, now) = started(vec![agent.clone()]);
@@ -1028,10 +1033,7 @@ pub mod tests {
     #[test]
     fn a_program_that_sits_in_swap_says_so() {
         let editor = |swap_mb: u64| {
-            let parts = vec![
-                Part { key: "extension:a.pylance".into(), pids: vec![2], cpu: 0.0, mem: 3000 << 20 },
-                Part { key: "main".into(), pids: vec![1], cpu: 0.0, mem: 1000 << 20 },
-            ];
+            let parts = vec![part("extension:a.pylance", vec![2], 3000), part("main", vec![1], 1000)];
             App { swap: swap_mb << 20, parts, ..app("desktop:editor", 4000, 0.0) }
         };
         let row = |ui: &mut Ui| screen(ui, 120, 30).lines().find(|l| l.contains("editor")).unwrap().to_string();
@@ -1085,6 +1087,30 @@ pub mod tests {
         press(&mut ui, KeyCode::Down, now);
         let text = screen(&mut ui, 160, 40);
         assert!(text.contains("╭ 2 light apps ") && !text.contains("Running for"), "{text}");
+    }
+
+    #[test]
+    fn a_program_that_nobody_touches_says_so() {
+        let session = |folder: &str, untouched| Part { untouched, ..part(&format!("folder:{folder}"), vec![1], 500) };
+        let agent = |untouched| App {
+            untouched,
+            swap: 700 << 20,
+            parts: vec![session("~/old", Some(18_600)), session("~/new", None)],
+            ..app("program:agent", 1000, 0.0)
+        };
+        let row = |ui: &mut Ui| screen(ui, 120, 30).lines().find(|l| l.contains("agent")).unwrap().to_string();
+        let (mut ui, now) = started(vec![agent(None)]);
+        assert!(row(&mut ui).contains("70% in swap"), "{}", row(&mut ui));
+        ui.update(reading(vec![agent(Some(18_600))]), now);
+        assert!(row(&mut ui).contains("  untouched for 5h  "), "in whole hours: {}", row(&mut ui));
+
+        press(&mut ui, KeyCode::Enter, now);
+        let text = screen(&mut ui, 60, 40);
+        assert!(text.contains("Nobody has touched it for 5h."), "{text}");
+        let lines: Vec<&str> = text.lines().collect();
+        let below = |folder: &str| lines[1 + lines.iter().position(|l| l.contains(&format!("│ {folder}  "))).unwrap()];
+        assert!(below("old").contains("│   untouched for 5h  "), "{text}");
+        assert!(!below("new").contains("untouched"), "{text}");
     }
 
     #[test]
@@ -1420,7 +1446,7 @@ pub mod tests {
     #[test]
     fn an_explained_part_says_what_it_is() {
         let mut a = app("program:a", 300, 0.0);
-        let part = |key: &str| Part { key: key.into(), pids: vec![1], cpu: 0.0, mem: 9 };
+        let part = |key: &str| part(key, vec![1], 9);
         a.parts = vec![part("extension:x.pylance"), part("main")];
         let (mut ui, now) = started(vec![a]);
         let label =

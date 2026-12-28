@@ -183,11 +183,12 @@ impl Collector {
                 proc.cwd = link("cwd").map(|folder| short_path(&folder, &self.home));
                 proc.cgroup = read_cgroup(pid);
             }
-            proc.comm = stat.comm;
             proc.ppid = stat.ppid;
             proc.tty = stat.tty_nr;
             // Below zero for one that started after `uptime` was read, and then this gives 0.
             proc.age = (uptime - stat.starttime as f64 / hz) as u64;
+            proc.untouched = last_key(pid, &stat).map(|ago| ago.min(proc.age));
+            proc.comm = stat.comm;
             if let Some(elapsed) = elapsed {
                 let used = ticks.saturating_sub(known.ticks) as f64 / hz;
                 let now = 100.0 * used / (elapsed.max(0.001) * cores as f64);
@@ -303,6 +304,15 @@ fn read_stat(pid: i32) -> Option<Stat> {
     let mut buffer = [0; 2048];
     let n = File::open(format!("/proc/{pid}/stat")).ok()?.read(&mut buffer).ok()?;
     Stat::from_read(&buffer[..n]).ok()
+}
+
+/// Seconds since a program last read what was typed in the terminal of this process. The way through its own root finds
+/// the right one also in a sandbox, which has terminals of its own with the same numbers.
+fn last_key(pid: i32, stat: &Stat) -> Option<u64> {
+    // The major number of the pseudo terminals. The other one is their name.
+    let (136, terminal) = stat.tty_nr() else { return None };
+    let read = fs::metadata(format!("/proc/{pid}/root/dev/pts/{terminal}")).ok()?.accessed().ok()?;
+    Some(read.elapsed().map_or(0, |ago| ago.as_secs()))
 }
 
 /// A process that already ended counts as root's: the safe side, because telltop never signals those.
@@ -473,6 +483,27 @@ mod tests {
             "an ended process waiting for its parent is not listed"
         );
         child.wait().unwrap();
+    }
+
+    #[test]
+    fn the_last_key_typed_in_a_terminal_is_known() {
+        // `script` opens a terminal, and this one was last used five hours ago.
+        let inside = "touch -a -d '5 hours ago' $(tty); exec sleep 31";
+        let mut child = Command::new("script")
+            .args(["-qc", inside, "/dev/null"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let snapshot = Collector::new().sample();
+        let typed = snapshot.procs.iter().find(|p| p.args == ["sleep", "31"]).expect("runs in the terminal");
+        let last = last_key(typed.pid, &read_stat(typed.pid).unwrap());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(last.is_some_and(|ago| (18_000..18_010).contains(&ago)), "{last:?}");
+        assert!(typed.untouched.is_some_and(|ago| ago < 5), "it was not there before: {:?}", typed.untouched);
+        assert_eq!(snapshot.procs.iter().find(|p| p.pid == 1).unwrap().untouched, None, "has no terminal");
     }
 
     #[test]
