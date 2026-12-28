@@ -9,7 +9,7 @@ mod pictures;
 mod theme;
 
 pub use draw::draw;
-pub use format::{clean, fit, in_hours, lasted, size};
+pub use format::{clean, fit, lasted, roughly, size};
 pub use headline::headline;
 pub use theme::{Theme, Tone};
 
@@ -919,6 +919,46 @@ pub mod tests {
     }
 
     #[test]
+    fn no_remark_cuts_a_port() {
+        for text in Text::ALL {
+            let mut ui = Ui::new(ME, Config { language: text.tag.into(), ..Default::default() });
+            let now = Instant::now();
+            ui.update(reading(vec![App { untouched: Some(23 * 3600), ..app("program:db", 300, 0.0) }]), now);
+            ui.listening(HashMap::from([("program:db".to_string(), vec![22199, 33305, 33965, 35035, 47197])]), now);
+            press(&mut ui, KeyCode::Char('/'), now);
+            press(&mut ui, KeyCode::Char(':'), now);
+            let ports = fill(text.ports, &[&fill(text.and_more, &["22199, 33305", "3"])]);
+            for width in 90..=200 {
+                let screen = screen(&mut ui, width, 16);
+                assert!(screen.contains(&format!("{ports}  ")), "{width} columns: {screen}");
+            }
+        }
+    }
+
+    #[test]
+    fn that_nobody_touches_a_program_may_cut_its_explanation() {
+        for text in Text::ALL {
+            let mut ui = Ui::new(ME, Config { language: text.tag.into(), ..Default::default() });
+            let agent = App { untouched: Some(23 * 3600), ..app("program:agent", 1000, 0.0) };
+            ui.update(reading(vec![agent]), Instant::now());
+            // As long as they get in the catalogue.
+            let label = Label { name: "Agent".into(), what: "explained ".repeat(4)[..34].into(), ..Default::default() };
+            ui.labels.insert("program:agent".into(), label);
+            for (width, shows) in [(60, false), (80, false), (90, true), (100, true), (120, true), (160, true)] {
+                let screen = screen(&mut ui, width, 30);
+                let row = screen.lines().find(|l| l.contains("▸ Agent")).unwrap();
+                assert_eq!(
+                    row.contains(&fill(text.untouched, &["23h"])),
+                    shows,
+                    "{width} columns, {}: {row}",
+                    text.tag
+                );
+                assert!(row.contains("explained"), "{row}");
+            }
+        }
+    }
+
+    #[test]
     fn a_long_name_inside_does_not_push_the_numbers_away() {
         let folder = format!("folder:~/{}", "long-name-of-a-project-".repeat(4));
         let mut agent = app("program:agent", 1000, 12.3);
@@ -926,8 +966,9 @@ pub mod tests {
         let (mut ui, _) = started(vec![agent]);
         for width in [60, 100, 120, 149, 200] {
             let screen = screen(&mut ui, width, 30);
-            let row = screen.lines().find(|l| l.contains("12.3%")).expect("the numbers are on screen");
-            assert!(row.contains("medium"), "{width}: {row}");
+            let row = screen.lines().find(|l| l.contains("▸")).unwrap();
+            assert!(row.contains("12.3%") && row.contains("medium"), "{width}: {row}");
+            assert!(width < 120 || row.contains("90% in long-name"), "{width}: {row}");
         }
     }
 
@@ -1138,15 +1179,18 @@ pub mod tests {
         let mut editor = app("program:ed", 1000, 0.0);
         editor.swap = 630 << 20;
         let (mut ui, _) = started(vec![editor]);
-        let mut row = |what: &str| {
+        let mut row = |what: &str, width: u16| {
             let label = Label { name: "Nice Ed".into(), what: what.into(), ..Default::default() };
             ui.labels.insert("program:ed".into(), label);
-            screen(&mut ui, 100, 30).lines().find(|l| l.contains("Nice Ed")).unwrap().to_string()
+            screen(&mut ui, width, 30).lines().find(|l| l.contains("Nice Ed")).unwrap().to_string()
         };
-        let short = row("Code editor");
+        let short = row("Code editor", 100);
         assert!(short.contains("Code editor") && short.contains("63% in swap"), "{short}");
-        let long = row("Code editor with a long explanation");
-        assert!(long.contains("Code editor with a long explanation") && !long.contains("swap"), "{long}");
+        let long = "Code editor with a long explanation";
+        let narrow = row(long, 100);
+        assert!(narrow.contains(long) && !narrow.contains("swap"), "{narrow}");
+        let wide = row(&format!("{long} that goes on"), 120);
+        assert!(wide.contains(long) && wide.contains("…  63% in swap"), "a wide list has room for both: {wide}");
     }
 
     #[test]

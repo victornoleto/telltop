@@ -12,7 +12,7 @@ use crate::config::{Connection, Provider};
 use crate::group::{App, Kind, Part, Proc};
 use crate::names::Label;
 use crate::text::{Text, fill};
-use crate::ui::{Reading, clean, fit, in_hours, lasted, size};
+use crate::ui::{Reading, clean, fit, lasted, roughly, size};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -316,7 +316,7 @@ pub fn diagnose_prompt(
                 "cpu_percent": tenth(app.cpu),
                 "processes": app.pids.len(),
                 "running_for": lasted(app.age),
-                "untouched_for": app.untouched.map(in_hours),
+                "untouched_for": app.untouched.map(roughly),
                 "heaviest_part": heaviest.map(|part| json!({
                     "name": redact(part.key.trim_start_matches("extension:"), owner),
                     "percent_of_program": percent(part.mem, app.parts.iter().map(|p| p.mem).sum()),

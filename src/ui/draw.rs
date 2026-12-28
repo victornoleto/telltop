@@ -1,6 +1,6 @@
 //! Draws the state in `mod.rs`. Layout rules are in DESIGN.md.
 
-use super::format::{clean, fit, graph, hanging, in_hours, lasted, listed, size, speed};
+use super::format::{clean, fit, graph, hanging, lasted, listed, roughly, size, speed};
 use super::headline::{State, headline};
 use super::{Answer, Closing, Diagnosing, LIGHT, Sort, Stage, Theme, Tone, Ui, View, menu, processes};
 use crate::actions::{Reason, Verdict};
@@ -369,20 +369,23 @@ fn app_row(app: &App, ui: &Ui, columns: &Columns, theme: &Theme) -> Line<'static
 
     let what = if label.what.is_empty() { kind_text(app, ui.text) } else { label.what };
     let width = |text: &str| Span::raw(text).width();
-    let what = match ui.wanted_ports(app) {
+    // How much of the explanation a remark has to leave. That nobody has touched it matters more than the explanation.
+    let (what, least) = match ui.wanted_ports(app) {
         // The port is what the user looks for, so it stays whole and the explanation gets what is left.
         Some(ports) => {
             let port = port_text(&ports, ui.text);
             let left = columns.what.saturating_sub(width(&port) + GAP);
-            if left < 8 { port } else { port + &gap + &fit(&what, left) }
+            (if left < 8 { port } else { port + &gap + &fit(&what, left) }, columns.what)
         }
-        None => what,
+        None if app.untouched.is_some() => (what, 12),
+        None if columns.what >= 40 => (what, columns.what / 2),
+        None => (what, columns.what),
     };
-    // On a narrow list it shows only where the explanation stays whole, and on a wide one it leaves it at least half.
+    let room = columns.what.saturating_sub(width(&what).min(least));
     let remark = remark(app, ui)
         .map(|remark| gap.clone() + &remark)
-        .filter(|remark| columns.what >= 40 || width(&what) + width(remark) <= columns.what)
-        .map(|remark| fit(&remark, columns.what.saturating_sub(width(&what)).max(columns.what / 2)))
+        .filter(|remark| width(remark) <= room || room >= 20)
+        .map(|remark| fit(&remark, room))
         .unwrap_or_default();
     let what_width = columns.what.saturating_sub(width(&remark));
     let what = fit(&what, what_width);
@@ -439,7 +442,7 @@ fn kind_text(app: &App, text: &Text) -> String {
 /// it. Then swap, which is not memory in use.
 fn remark(app: &App, ui: &Ui) -> Option<String> {
     if let Some(ago) = app.untouched {
-        return Some(fill(ui.text.untouched, &[&in_hours(ago)]));
+        return Some(fill(ui.text.untouched, &[&roughly(ago)]));
     }
     let share = app.swap_share();
     if share >= 40.0 && app.swap >= 50 << 20 {
@@ -525,7 +528,7 @@ fn detail(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme, focused: bo
 fn origin(app: &App, ui: &Ui) -> String {
     let mut sentences = vec![fill(ui.text.running, &[&lasted(app.age)])];
     if let Some(ago) = app.untouched {
-        sentences.push(fill(ui.text.untouched_note, &[&in_hours(ago)]));
+        sentences.push(fill(ui.text.untouched_note, &[&roughly(ago)]));
     }
     let openers: Vec<String> = app.openers.iter().filter_map(|id| Some(ui.label(ui.app(id)?).name)).collect();
     if !openers.is_empty() {
@@ -589,7 +592,7 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
             spans.push(Span::raw(format!("  {}", numbers(part.mem, part.cpu))));
             lines.push(Line::from(spans));
             let what = ui.labels.get(&format!("{}/{}", app.id, part.key)).map(|label| label.what.clone());
-            let untouched = part.untouched.map(|ago| fill(t.untouched, &[&in_hours(ago)]));
+            let untouched = part.untouched.map(|ago| fill(t.untouched, &[&roughly(ago)]));
             if let Some(note) = what.or(untouched) {
                 lines.push(Line::styled(fit(&format!("  {note}"), width), theme.dim()));
             }

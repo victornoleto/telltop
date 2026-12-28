@@ -646,7 +646,7 @@ static ES: Text = Text {
     kind_program: "Programa",
     in_swap: "{}% en swap",
     in_folder: "{}% en {}",
-    untouched: "sin tocar desde hace {}",
+    untouched: "{} sin tocar",
     light: "{} ligeros",
     light_closed: "Menos de 10 MB. Enter los muestra.",
     light_open: "Menos de 10 MB. Enter los oculta.",

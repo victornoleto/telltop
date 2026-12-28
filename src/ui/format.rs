@@ -34,9 +34,10 @@ pub fn lasted(seconds: u64) -> String {
     }
 }
 
-/// `5h` or `3d 4h`, for a text that rests while the minutes go by.
-pub fn in_hours(seconds: u64) -> String {
-    lasted(seconds - seconds % 3600)
+/// `5h` or `3d`, for a text that rests while the minutes go by.
+pub fn roughly(seconds: u64) -> String {
+    let unit = if seconds < 86_400 { 3600 } else { 86_400 };
+    lasted(seconds - seconds % unit)
 }
 
 /// `80, 443 and 8080`, or the first two and how many more there are.
@@ -152,6 +153,13 @@ mod tests {
             (273_600, "3d 4h"),
         ] {
             assert_eq!(lasted(seconds), want);
+        }
+    }
+
+    #[test]
+    fn a_time_that_rests_has_one_unit() {
+        for (seconds, want) in [(3600, "1h"), (18_600, "5h"), (86_399, "23h"), (86_400, "1d"), (273_600, "3d")] {
+            assert_eq!(roughly(seconds), want);
         }
     }
 
