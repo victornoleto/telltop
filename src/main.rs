@@ -15,6 +15,7 @@ mod ui;
 use actions::Me;
 use ai::{Cache, Diagnosis, Explainer, Owner, Request, Subject};
 use config::Config;
+use group::{BUSY_DISK, BUSY_NET};
 use names::{Label, LocalNames};
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseEventKind};
 use ratatui::crossterm::execute;
@@ -396,7 +397,13 @@ fn look_once(setup: &Setup) -> (Reading, HashMap<String, Label>, Vec<Subject>) {
         move || LocalNames::load(&language)
     });
     thread::sleep(Duration::from_secs(1));
-    let reading = read(&mut collector);
+    let mut reading = read(&mut collector);
+    let s = &reading.snapshot;
+    if s.net >= BUSY_NET || s.disk >= BUSY_DISK || s.disk_is_slow() {
+        // Who uses these takes one more reading, because they are only followed while they are busy.
+        thread::sleep(Duration::from_secs(1));
+        reading = read(&mut collector);
+    }
     let mut names = names.join().expect("reading menu entries does not panic");
     names.learn(&reading.apps);
     let subjects = ai::subjects(&reading, |id| names.image(id), |app| names.explains(app), &Owner::of_this_machine());
