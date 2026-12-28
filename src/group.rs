@@ -32,7 +32,7 @@ pub struct Proc {
     pub uses: Uses,
 }
 
-/// What a program uses besides memory and CPU. Only known while the machine is busy with it.
+/// What a program uses besides memory and CPU. The first two are only known while the machine is busy with them.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Uses {
     /// Bytes per second over the network, both ways together.

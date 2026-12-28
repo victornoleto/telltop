@@ -1017,6 +1017,14 @@ pub mod tests {
     }
 
     #[test]
+    fn a_number_stays_on_the_line_of_its_unit() {
+        let wrap = draw::wrap;
+        assert_eq!(wrap("Also uses: disk 37.8 MB/s.", 22), ["Also uses: disk", "37.8 MB/s."]);
+        assert_eq!(wrap("It gives back 2.1 GB of memory", 17), ["It gives back", "2.1 GB of memory"]);
+        assert_eq!(wrap("It has 3 processes", 9), ["It has 3", "processes"]);
+    }
+
+    #[test]
     fn the_cards_say_how_busy_and_how_full_the_graphics_card_is() {
         let (mut ui, now) = started(vec![]);
         let mut show = |cpu: f64, temp: Option<f64>, gpu: Option<f64>, gpu_mem: Option<(u64, u64)>, width: u16| {

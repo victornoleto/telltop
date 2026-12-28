@@ -527,15 +527,20 @@ fn part_name(app: &App, part: &Part, ui: &Ui) -> String {
 /// Breaks at spaces, so that the number of lines is known before drawing.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
-    for word in text.split_whitespace() {
+    let mut words = text.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        // A number means nothing without its unit.
+        let is_unit = |next: &&str| ["MB", "GB", "TB"].iter().any(|unit| next.starts_with(unit));
+        let unit = words.next_if(|next| word.ends_with(|c: char| c.is_ascii_digit()) && is_unit(next));
+        let word = unit.map_or(word.into(), |unit| format!("{word} {unit}"));
         let line = lines.last_mut().unwrap();
         if line.is_empty() {
-            *line = fit(word, width);
+            *line = fit(&word, width);
         } else if Span::raw(format!("{line} {word}")).width() <= width {
             *line += " ";
-            *line += word;
+            *line += &word;
         } else {
-            lines.push(fit(word, width));
+            lines.push(fit(&word, width));
         }
     }
     lines
