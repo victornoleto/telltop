@@ -78,15 +78,18 @@ struct Count {
 }
 
 impl Traffic {
-    /// `speed` is what the network cards move now, and `through_cards` all that they have moved.
-    pub fn follow(&mut self, speed: f64, through_cards: u64) {
+    /// `speed` is what the network cards move now, and `through_cards` counts all that they have moved.
+    pub fn follow(&mut self, speed: f64, through_cards: impl Fn() -> u64) {
         if !self.is_due(speed) {
             return;
         }
-        match connections() {
-            Some(listing) => self.count(&listing, &bridges(), through_cards, Instant::now()),
-            None => *self = Self { off: true, ..Self::default() },
-        }
+        let Some(listing) = connections() else {
+            *self = Self { off: true, ..Self::default() };
+            return;
+        };
+        // A download comes in bursts, so what the two are compared by has to be read at the same moment.
+        let (through_cards, now) = (through_cards(), Instant::now());
+        self.count(&listing, &bridges(), through_cards, now);
     }
 
     /// Only while there is something to explain. A lower limit ends it, so that the names do not come and go.
@@ -126,7 +129,7 @@ impl Traffic {
         }
         if let Some(before) = &before {
             // Something in there never left the machine, and nothing says which part of it.
-            if all > 1.2 * through_cards.saturating_sub(before.through_cards) as f64 / elapsed {
+            if all > 1.5 * through_cards.saturating_sub(before.through_cards) as f64 / elapsed {
                 self.by_process.clear();
                 self.by_cgroup.clear();
             }
@@ -403,7 +406,7 @@ mod tests {
     #[test]
     fn more_than_the_cards_moved_is_a_mistake_and_names_nobody() {
         let one = |bytes: u64| [connection("192.168.0.5:4000", "1.2.3.4:443", "\"x\",pid=61,fd=3", bytes, 0)];
-        assert_eq!(moved(&one(0), &one(10 * MB), 9 * MB), [(61, 5.0)], "the two are not read at the same instant");
+        assert_eq!(moved(&one(0), &one(10 * MB), 7 * MB), [(61, 5.0)], "the two are not read at the same instant");
         assert_eq!(moved(&one(0), &one(10 * MB), 5 * MB), [], "something in there never left the machine");
     }
 

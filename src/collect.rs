@@ -195,12 +195,9 @@ impl Collector {
         let disk = self.disk.next(disk_bytes(&disks), elapsed);
         (snapshot.disk_read, snapshot.disk_write) = disk.now;
         snapshot.disk = disk.average.0 + disk.average.1;
-        if let Ok(all) = dev_status() {
-            let real = |name: &str| fs::exists(format!("/sys/class/net/{name}/device")).unwrap_or(false);
-            let net = self.net.next(card_bytes(&all, real), elapsed);
-            (snapshot.net_in, snapshot.net_out) = net.now;
-            snapshot.net = net.average.0 + net.average.1;
-        }
+        let net = self.net.next(network_bytes(), elapsed);
+        (snapshot.net_in, snapshot.net_out) = net.now;
+        snapshot.net = net.average.0 + net.average.1;
         // Absent on kernels built without pressure information.
         let waited = |some: procfs::PressureRecord| some.avg10.max(some.avg60);
         snapshot.cpu_pressure = procfs::CpuPressure::current().map_or(0.0, |p| waited(p.some));
@@ -208,7 +205,10 @@ impl Collector {
         snapshot.io_pressure = procfs::IoPressure::current().map_or(0.0, |p| waited(p.some));
         self.read_procs(elapsed, snapshot.cores.len().max(1));
         self.read_cgroups();
-        self.traffic.follow(snapshot.net, self.net.bytes.0 + self.net.bytes.1);
+        self.traffic.follow(snapshot.net, || {
+            let (received, sent) = network_bytes();
+            received + sent
+        });
         if self.activity.is_due(snapshot.disk, snapshot.disk_is_slow()) {
             let numbers: Vec<String> = disks.iter().map(|disk| format!("{}:{}", disk.major, disk.minor)).collect();
             let count = disk::count_all(self.known.values().map(|k| &k.proc), self.cgroups.mem.keys(), &numbers);
@@ -379,6 +379,11 @@ fn whole_disks(mut all: Vec<DiskStat>) -> Vec<DiskStat> {
 /// Bytes read and written.
 fn disk_bytes(disks: &[DiskStat]) -> (u64, u64) {
     disks.iter().fold((0, 0), |(r, w), d| (r + d.sectors_read * 512, w + d.sectors_written * 512))
+}
+
+fn network_bytes() -> (u64, u64) {
+    let real = |name: &str| fs::exists(format!("/sys/class/net/{name}/device")).unwrap_or(false);
+    card_bytes(&dev_status().unwrap_or_default(), real)
 }
 
 /// Bytes received and sent by the network cards. What goes through a bridge or a tunnel either stays on this machine or
