@@ -1,8 +1,10 @@
+mod actions;
 mod collect;
 mod group;
 mod names;
 mod ui;
 
+use actions::Me;
 use names::{Label, LocalNames};
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseEventKind};
 use ratatui::crossterm::execute;
@@ -11,7 +13,7 @@ use std::fmt::Write as _;
 use std::io::{IsTerminal, Write as _, stdout};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 use ui::{Action, Reading, Theme, Ui};
@@ -63,11 +65,12 @@ fn run(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
     let (to_names, names_rx) = channel();
     let (input, readings) = (tx.clone(), tx.clone());
     thread::spawn(move || read_input(&input));
-    thread::spawn(move || read_machine(&readings));
+    let (look_now, looks) = channel();
+    thread::spawn(move || read_machine(&readings, &looks));
     thread::spawn(move || find_names(&names_rx, &tx));
 
     let theme = Theme::detect();
-    let mut ui = Ui::new();
+    let mut ui = Ui::new(Me { pid: std::process::id() as i32, uid: rustix::process::getuid().as_raw() });
     loop {
         terminal.draw(|frame| ui::draw(frame, &mut ui, &theme))?;
         // Take everything that is waiting, so that a burst of input costs one frame.
@@ -76,8 +79,13 @@ fn run(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
             let now = Instant::now();
             match msg {
                 Msg::Input(Event::Key(key)) if key.kind != KeyEventKind::Release => {
-                    if ui.key(key, now) == Action::Quit {
-                        return Ok(());
+                    match ui.key(key, now) {
+                        Action::None => {}
+                        Action::Quit => return Ok(()),
+                        Action::Signal { targets, force } => {
+                            ui.signalled(actions::signal(&targets, force), now);
+                            _ = look_now.send(());
+                        }
                     }
                 }
                 Msg::Input(Event::Mouse(mouse)) => ui.mouse(mouse, now),
@@ -106,13 +114,19 @@ fn read_input(tx: &Sender<Msg>) {
     }
 }
 
-fn read_machine(tx: &Sender<Msg>) {
+/// Reads every `REFRESH`, or shortly after a message on `looks`, so that a closed program leaves the list at once.
+fn read_machine(tx: &Sender<Msg>, looks: &Receiver<()>) {
     let mut collector = collect::Collector::new();
     collector.sample();
     // CPU use needs two readings. A short first wait fills the screen sooner.
     let mut wait = Duration::from_millis(400);
     loop {
-        thread::sleep(wait);
+        match looks.recv_timeout(wait) {
+            // Time for the program to end.
+            Ok(()) => thread::sleep(Duration::from_millis(300)),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
         wait = REFRESH;
         if tx.send(Msg::Reading(Arc::new(read(&mut collector)))).is_err() {
             return;

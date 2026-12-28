@@ -8,8 +8,9 @@ pub use draw::draw;
 pub use format::{clean, fit, size};
 pub use theme::Theme;
 
+use crate::actions::{Me, Target, Verdict, verdict};
 use crate::collect::Snapshot;
-use crate::group::{App, Kind};
+use crate::group::{App, Proc};
 use crate::names::Label;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
@@ -17,8 +18,11 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// How long a program may take to end before telltop offers to force it.
+const PATIENCE: Duration = Duration::from_secs(5);
 /// How long the order holds after the user last moved.
 const HOLD: Duration = Duration::from_secs(5);
+const NOTICE: Duration = Duration::from_secs(6);
 const HISTORY: usize = 600;
 
 /// One reading of the machine, already grouped.
@@ -38,6 +42,28 @@ pub enum View {
     List,
     Detail,
     Help,
+    Close(Closing),
+}
+
+/// The dialog that closes a program or a single process.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Closing {
+    pub name: String,
+    /// Such as `27 processes, 2.3 GB of memory`.
+    pub size: String,
+    pub on_close: String,
+    pub verdict: Verdict,
+    pub stage: Stage,
+    from_detail: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stage {
+    Ask,
+    Waiting(Instant),
+    /// Still running after being asked.
+    Stubborn(Vec<Target>),
+    Failed(String),
 }
 
 /// What the main loop has to do after an input.
@@ -45,6 +71,7 @@ pub enum View {
 pub enum Action {
     None,
     Quit,
+    Signal { targets: Vec<Target>, force: bool },
 }
 
 #[derive(Default)]
@@ -74,10 +101,15 @@ pub struct Ui {
     held_until: Option<Instant>,
     /// True once the user picked a row.
     moved: bool,
+    /// The process picked in the detail, `None` for the program as a whole.
+    pub detail_pid: Option<i32>,
+    /// Short news for the user, and when it goes away.
+    notice: Option<(String, Instant)>,
+    me: Me,
 }
 
 impl Ui {
-    pub fn new() -> Self {
+    pub fn new(me: Me) -> Self {
         Self {
             reading: Arc::new(Reading { snapshot: Snapshot::default(), apps: Vec::new() }),
             labels: HashMap::new(),
@@ -93,6 +125,9 @@ impl Ui {
             detail_scroll: 0,
             held_until: None,
             moved: false,
+            detail_pid: None,
+            notice: None,
+            me,
         }
     }
 
@@ -111,6 +146,75 @@ impl Ui {
         }
         self.reading = reading;
         self.arrange(now);
+        if self.notice.as_ref().is_some_and(|(_, until)| now >= *until) {
+            self.notice = None;
+        }
+        let pids = self.selected_app().map(|app| app.pids.clone()).unwrap_or_default();
+        self.detail_pid = self.detail_pid.filter(|pid| pids.contains(pid));
+        self.follow_closing(now);
+    }
+
+    /// Ends the dialog when the processes are gone, or offers force when they take too long.
+    fn follow_closing(&mut self, now: Instant) {
+        let View::Close(closing) = &mut self.view else { return };
+        let (Stage::Waiting(since), Verdict::Allowed { all, .. }) = (&closing.stage, &closing.verdict) else { return };
+        let runs = |t: &&Target| self.reading.snapshot.procs.iter().any(|p| (p.pid, p.start) == (t.pid, t.start));
+        let left: Vec<Target> = all.iter().filter(runs).copied().collect();
+        if left.is_empty() {
+            self.notice = Some((format!("Closed {}", closing.name), now + NOTICE));
+            self.leave_closing();
+        } else if now - *since >= PATIENCE {
+            closing.stage = Stage::Stubborn(left);
+        }
+    }
+
+    fn leave_closing(&mut self) {
+        let View::Close(closing) = &self.view else { return };
+        self.view = if closing.from_detail { View::Detail } else { View::List };
+    }
+
+    fn ask_to_close(&mut self) {
+        let Some(app) = self.selected_app() else { return };
+        let label = self.label(app);
+        let from_detail = self.view == View::Detail;
+        let pid = self.detail_pid.filter(|_| from_detail);
+        let verdict = verdict(app, pid, &self.reading.snapshot.procs, &label.name, self.me);
+        let (name, size, on_close) = match pid {
+            None => {
+                let count = app.pids.len();
+                let size = format!("{count} {}, {} of memory", if count == 1 { "process" } else { "processes" }, size(app.mem));
+                (label.name, size, label.on_close)
+            }
+            Some(pid) => {
+                let mem = self.reading.snapshot.procs.iter().find(|p| p.pid == pid).map_or(0, |p| p.mem);
+                let size = format!("One process of {}, {} of memory", label.name, size(mem));
+                (format!("process {pid}"), size, String::new())
+            }
+        };
+        self.view = View::Close(Closing { name, size, on_close, verdict, stage: Stage::Ask, from_detail });
+    }
+
+    fn closing_key(&mut self, key: KeyEvent) -> Action {
+        let View::Close(closing) = &self.view else { return Action::None };
+        match (key.code, &closing.stage, &closing.verdict) {
+            (KeyCode::Char('y'), Stage::Ask, Verdict::Allowed { first, .. }) => {
+                return Action::Signal { targets: first.clone(), force: false };
+            }
+            (KeyCode::Char('f'), Stage::Stubborn(left), _) => return Action::Signal { targets: left.clone(), force: true },
+            (KeyCode::Esc | KeyCode::Char('n' | 'q'), ..) => self.leave_closing(),
+            _ => {}
+        }
+        Action::None
+    }
+
+    /// The main loop sent the signal that `key` asked for.
+    pub fn signalled(&mut self, result: Result<usize, String>, now: Instant) {
+        if let View::Close(closing) = &mut self.view {
+            closing.stage = match result {
+                Ok(_) => Stage::Waiting(now),
+                Err(error) => Stage::Failed(error),
+            };
+        }
     }
 
     /// Decides which apps are listed, in which order, and keeps the selection on something that exists.
@@ -130,6 +234,7 @@ impl Ui {
             rows.sort_by_key(|id| place.get(id.as_str()).copied().unwrap_or(usize::MAX));
         }
         let before = std::mem::replace(&mut self.rows, rows);
+        let selected = self.selected.clone();
 
         // Until the user moves, the selection rests on the heaviest app rather than following the first one seen.
         let current = self.selected.take().filter(|_| self.moved);
@@ -137,6 +242,10 @@ impl Ui {
         self.selected = place
             .and_then(|at| before[at..].iter().chain(before[..at].iter().rev()).find(|id| self.rows.contains(id)).cloned())
             .or_else(|| self.rows.first().cloned());
+        if self.view == View::Detail && self.selected != selected {
+            // The program on screen ended. Its neighbour's detail would look like the same page.
+            self.view = View::List;
+        }
     }
 
     fn matches(&self, app: &App) -> bool {
@@ -164,6 +273,9 @@ impl Ui {
             self.rearrange(now);
             return Action::None;
         }
+        if matches!(self.view, View::Close(_)) {
+            return self.closing_key(key);
+        }
         let page = self.list_area.height.max(2) as isize - 1;
         match key.code {
             KeyCode::Char('q') => return Action::Quit,
@@ -184,6 +296,7 @@ impl Ui {
                 self.view = View::List;
                 self.typing = true;
             }
+            KeyCode::Char('k') if self.view != View::Help => self.ask_to_close(),
             KeyCode::Char('m') => self.sort_by(Sort::Memory, now),
             KeyCode::Char('c') => self.sort_by(Sort::Cpu, now),
             _ => {}
@@ -213,26 +326,37 @@ impl Ui {
 
     fn open(&mut self) {
         self.detail_scroll = 0;
+        self.detail_pid = None;
         self.view = View::Detail;
     }
 
     fn select(&mut self, id: String, now: Instant) {
         self.selected = Some(id);
         self.detail_scroll = 0;
+        self.detail_pid = None;
         self.moved = true;
         self.held_until = Some(now + HOLD);
     }
 
-    /// Moves the selection in the list, or the text in the detail.
+    /// Moves the selection in the list, or among the processes of the detail.
     fn step(&mut self, by: isize, now: Instant) {
-        if self.view == View::Detail {
-            // Drawing knows the height of the text and limits this.
-            self.detail_scroll = self.detail_scroll.saturating_add_signed(by);
-            return;
+        match self.view {
+            View::List => {}
+            View::Detail => return self.step_process(by),
+            View::Help | View::Close(_) => return,
         }
         let Some(last) = self.rows.len().checked_sub(1) else { return };
         let at = self.selected.as_ref().and_then(|id| self.rows.iter().position(|row| row == id)).unwrap_or(0);
         self.select(self.rows[at.saturating_add_signed(by).min(last)].clone(), now);
+    }
+
+    /// Above the first process is the program as a whole.
+    fn step_process(&mut self, by: isize) {
+        let Some(app) = self.selected_app() else { return };
+        let pids: Vec<i32> = self.processes(app).iter().map(|p| p.pid).collect();
+        let line = self.detail_pid.and_then(|pid| pids.iter().position(|p| *p == pid)).map_or(0, |at| at + 1);
+        let line = line.saturating_add_signed(by).min(pids.len());
+        self.detail_pid = line.checked_sub(1).map(|at| pids[at]);
     }
 
     fn sort_by(&mut self, sort: Sort, now: Instant) {
@@ -244,6 +368,18 @@ impl Ui {
     fn clear_filter(&mut self) {
         self.filter.clear();
         self.typing = false;
+    }
+
+    /// Processes of an app in the order the detail lists them.
+    pub fn processes(&self, app: &App) -> Vec<&Proc> {
+        let mut procs: Vec<&Proc> =
+            self.reading.snapshot.procs.iter().filter(|p| app.pids.binary_search(&p.pid).is_ok()).collect();
+        procs.sort_by_key(|p| (std::cmp::Reverse(p.mem), p.pid));
+        procs
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_ref().map(|(text, _)| text.as_str())
     }
 
     /// The user asked for a different list, so the old order no longer holds.
@@ -264,7 +400,7 @@ impl Ui {
         self.labels.get(&app.id).cloned().unwrap_or_else(|| {
             // Shown for a moment at start-up, while names are being looked up.
             let name = app.id.split_once(':').map_or(app.id.as_str(), |(_, name)| name);
-            Label { name: name.into(), what: String::new() }
+            Label { name: name.into(), what: String::new(), ..Default::default() }
         })
     }
 }
@@ -272,10 +408,11 @@ impl Ui {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::group::Part;
+    use crate::group::{Kind, Part};
     use ratatui::{Terminal, backend::TestBackend};
 
     pub const GB: u64 = 1 << 30;
+    const ME: Me = Me { pid: 99999, uid: 1000 };
 
     pub fn app(id: &str, mem_mb: u64, cpu: f64) -> App {
         let kind = if id.starts_with("desktop:") { Kind::Desktop } else { Kind::Program };
@@ -302,7 +439,7 @@ pub mod tests {
         terminal.backend().to_string()
     }
     fn started(apps: Vec<App>) -> (Ui, Instant) {
-        let mut ui = Ui::new();
+        let mut ui = Ui::new(ME);
         let now = Instant::now();
         ui.update(reading(apps), now);
         (ui, now)
@@ -348,7 +485,7 @@ pub mod tests {
     #[test]
     fn filter_looks_at_name_explanation_and_id() {
         let (mut ui, now) = started(vec![app("program:a", 300, 0.0), app("program:redis", 200, 0.0), app("program:c", 100, 0.0)]);
-        ui.labels.insert("program:a".into(), Label { name: "Web Browser".into(), what: "Opens pages".into() });
+        ui.labels.insert("program:a".into(), Label { name: "Web Browser".into(), what: "Opens pages".into(), ..Default::default() });
         let filter = |ui: &mut Ui, text: &str| {
             press(ui, KeyCode::Char('/'), now);
             text.chars().for_each(|c| _ = press(ui, KeyCode::Char(c), now));
@@ -409,7 +546,7 @@ pub mod tests {
             Part { key: "main".into(), pids: vec![1], cpu: 0.2, mem: 1786 << 20 },
         ];
         let (mut ui, _) = started(vec![editor, app("program:small", 20, 0.0)]);
-        ui.labels.insert("desktop:editor".into(), Label { name: "VS Code".into(), what: "Editor de código".into() });
+        ui.labels.insert("desktop:editor".into(), Label { name: "VS Code".into(), what: "Editor de código".into(), ..Default::default() });
         let screen = screen(&mut ui, 120, 30);
         let row = screen.lines().find(|l| l.contains("VS Code")).expect("row is visible");
         for text in ["Editor de código", "52% vscode-pylance", "3.6 GB", "1.2%", "high"] {
@@ -446,5 +583,125 @@ pub mod tests {
         ui.update(reading(vec![]), now);
         ui.view = View::Detail;
         screen(&mut ui, 80, 24);
+    }
+
+    fn proc(pid: i32, ppid: i32, mem_mb: u64) -> Proc {
+        Proc { pid, ppid, start: 7, uid: 1000, comm: "web".into(), args: vec!["web".into()], mem: mem_mb << 20, ..Default::default() }
+    }
+    fn with_procs(procs: &[Proc]) -> Arc<Reading> {
+        let mut web = app("program:web", 100, 0.0);
+        web.pids = procs.iter().map(|p| p.pid).collect();
+        web.pids.sort();
+        web.roots = web.pids.iter().take(1).copied().collect();
+        let mut nginx = app("service:nginx", 10, 0.0);
+        (nginx.kind, nginx.pids) = (Kind::Service, vec![]);
+        let mut reading = Reading { apps: if procs.is_empty() { vec![nginx] } else { vec![web, nginx] }, snapshot: Snapshot::default() };
+        reading.snapshot.procs = procs.to_vec();
+        Arc::new(reading)
+    }
+    fn t(pid: i32) -> Target {
+        Target { pid, start: 7 }
+    }
+
+    #[test]
+    fn closing_needs_a_yes_and_reports_the_end() {
+        let mut ui = Ui::new(ME);
+        let now = Instant::now();
+        let all = [proc(10, 1, 60), proc(11, 10, 40)];
+        ui.update(with_procs(&all), now);
+        ui.labels.insert(
+            "program:web".into(),
+            Label { name: "Web Thing".into(), on_close: "Abas abertas fecham.".into(), ..Default::default() },
+        );
+        for not_yes in [KeyCode::Esc, KeyCode::Char('n')] {
+            press(&mut ui, KeyCode::Char('k'), now);
+            let text = screen(&mut ui, 100, 30);
+            for wanted in ["Close Web Thing?", "2 processes", "100 MB", "Abas abertas fecham."] {
+                assert!(text.contains(wanted), "{wanted:?} missing in\n{text}");
+            }
+            assert_eq!(press(&mut ui, KeyCode::Enter, now), Action::None, "Enter is too easy to hit by accident");
+            assert_eq!(press(&mut ui, not_yes, now), Action::None);
+            assert_eq!(ui.view, View::List);
+        }
+        press(&mut ui, KeyCode::Char('k'), now);
+        assert_eq!(press(&mut ui, KeyCode::Char('y'), now), Action::Signal { targets: vec![t(10)], force: false });
+        ui.signalled(Ok(1), now);
+        assert!(screen(&mut ui, 100, 30).contains("Closing Web Thing"));
+        ui.update(with_procs(&[]), now + Duration::from_secs(1));
+        assert_eq!(ui.view, View::List);
+        assert!(screen(&mut ui, 100, 30).contains("Closed Web Thing"));
+        ui.update(with_procs(&[]), now + Duration::from_secs(30));
+        assert_eq!(ui.notice(), None, "news does not stay forever");
+    }
+
+    #[test]
+    fn force_is_offered_only_after_waiting_and_only_for_what_is_left() {
+        let mut ui = Ui::new(ME);
+        let now = Instant::now();
+        let all = [proc(10, 1, 60), proc(11, 10, 40)];
+        ui.update(with_procs(&all), now);
+        press(&mut ui, KeyCode::Char('k'), now);
+        press(&mut ui, KeyCode::Char('y'), now);
+        ui.signalled(Ok(1), now);
+        ui.update(with_procs(&all[1..]), now + Duration::from_secs(2));
+        assert_eq!(press(&mut ui, KeyCode::Char('f'), now), Action::None, "too early");
+        // Same PID, another process: the one we asked is gone.
+        let reused = Proc { start: 8, ..proc(10, 1, 5) };
+        ui.update(with_procs(&[reused, proc(11, 10, 40)]), now + Duration::from_secs(6));
+        assert!(screen(&mut ui, 100, 30).contains("1 process is still running"));
+        assert_eq!(press(&mut ui, KeyCode::Char('f'), now), Action::Signal { targets: vec![t(11)], force: true });
+    }
+
+    #[test]
+    fn a_refused_signal_is_explained() {
+        let mut ui = Ui::new(ME);
+        let now = Instant::now();
+        ui.update(with_procs(&[proc(10, 1, 60)]), now);
+        press(&mut ui, KeyCode::Char('k'), now);
+        press(&mut ui, KeyCode::Char('y'), now);
+        ui.signalled(Err("not allowed to close process 10".into()), now);
+        assert!(screen(&mut ui, 100, 30).contains("not allowed to close process 10"));
+        press(&mut ui, KeyCode::Esc, now);
+        assert_eq!(ui.view, View::List);
+    }
+
+    #[test]
+    fn protected_programs_and_services_never_send_a_signal() {
+        let mut ui = Ui::new(Me { pid: 10, uid: 1000 });
+        let now = Instant::now();
+        ui.update(with_procs(&[proc(10, 1, 60)]), now);
+        press(&mut ui, KeyCode::Char('k'), now);
+        assert!(screen(&mut ui, 100, 30).contains("telltop is running inside it."));
+        assert_eq!(press(&mut ui, KeyCode::Char('y'), now), Action::None);
+        press(&mut ui, KeyCode::Esc, now);
+        press(&mut ui, KeyCode::Down, now);
+        press(&mut ui, KeyCode::Char('k'), now);
+        assert!(screen(&mut ui, 100, 30).contains("sudo systemctl stop nginx"));
+        assert_eq!(press(&mut ui, KeyCode::Char('y'), now), Action::None);
+        assert_eq!(press(&mut ui, KeyCode::Char('f'), now), Action::None);
+    }
+
+    #[test]
+    fn a_single_process_can_be_picked_and_closed_in_the_detail() {
+        let mut ui = Ui::new(ME);
+        let now = Instant::now();
+        let all = [proc(10, 1, 40), proc(11, 10, 60), proc(12, 10, 50)];
+        ui.update(with_procs(&all), now);
+        press(&mut ui, KeyCode::Enter, now);
+        assert_eq!(ui.detail_pid, None);
+        press(&mut ui, KeyCode::Down, now);
+        press(&mut ui, KeyCode::Down, now);
+        assert_eq!(ui.detail_pid, Some(12), "heaviest first");
+        // It gets lighter and moves down the list, but stays picked.
+        ui.update(with_procs(&[proc(10, 1, 40), proc(11, 10, 60), proc(12, 10, 5)]), now);
+        press(&mut ui, KeyCode::Char('k'), now);
+        assert!(screen(&mut ui, 100, 30).contains("Close process 12"));
+        assert_eq!(press(&mut ui, KeyCode::Char('y'), now), Action::Signal { targets: vec![t(12)], force: false });
+        ui.signalled(Ok(1), now);
+        ui.update(with_procs(&all[..2]), now);
+        assert_eq!((&ui.view, ui.detail_pid), (&View::Detail, None), "back where it started");
+        press(&mut ui, KeyCode::Down, now);
+        press(&mut ui, KeyCode::Up, now);
+        assert_eq!(ui.detail_pid, None, "up from the first process is the program again");
     }
 }

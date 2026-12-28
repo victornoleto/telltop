@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn a_busy_process_shows_its_share_of_the_whole_machine() {
         let mut collector = Collector::new();
-        let mut child = Command::new("sh").args(["-c", "while :; do :; done"]).stdin(Stdio::null()).spawn().unwrap();
+        let mut child = Command::new("sh").args(["-c", "while :; do :; done"]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(50));
         let cores = collector.sample().cores.len() as f64;
         // Long enough for the 10 ms kernel clock ticks to be a small error.

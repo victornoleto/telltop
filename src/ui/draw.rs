@@ -1,7 +1,8 @@
 //! Draws the state in `mod.rs`. Layout rules are in DESIGN.md.
 
 use super::format::{fit, graph, size, speed};
-use super::{Sort, Theme, Ui, View};
+use super::{Closing, Sort, Stage, Theme, Ui, View};
+use crate::actions::Verdict;
 use crate::group::{App, Kind, Weight};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
@@ -34,7 +35,8 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
     memory_card(frame, mem, ui, theme);
     disk_card(frame, disk, ui, theme);
 
-    if ui.view == View::Detail && ui.selected_app().is_some() {
+    let in_detail = matches!(&ui.view, View::Detail | View::Close(Closing { from_detail: true, .. }));
+    if in_detail && ui.selected_app().is_some() {
         detail(frame, main, ui, theme, true);
     } else if area.width >= WIDE {
         let [list, side] = Layout::horizontal([Constraint::Fill(3), Constraint::Fill(2)]).areas(main);
@@ -43,8 +45,10 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
     } else {
         app_list(frame, main, ui, theme);
     }
-    if ui.view == View::Help {
-        help(frame, area, theme);
+    match &ui.view {
+        View::Help => help(frame, area, theme),
+        View::Close(closing) => close_dialog(frame, area, closing, theme),
+        View::List | View::Detail => {}
     }
 }
 
@@ -213,9 +217,12 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
     let hints = if ui.typing {
         keys(&[("Enter", "keep"), ("Esc", "clear")], theme)
     } else {
-        keys(&[("Enter", "details"), ("/", "filter"), ("m", "memory"), ("c", "CPU"), ("?", "help"), ("q", "quit")], theme)
+        keys(&[("Enter", "details"), ("k", "close"), ("/", "filter"), ("m", "memory"), ("c", "CPU"), ("?", "help"), ("q", "quit")], theme)
     };
-    let block = card(title, theme).title_bottom(hints);
+    let mut block = card(title, theme).title_bottom(hints);
+    if let Some(notice) = ui.notice() {
+        block = block.title(Line::from(format!(" {} ", fit(notice, area.width as usize / 3))).right_aligned());
+    }
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
 
@@ -361,22 +368,32 @@ fn detail(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme, focused: bo
     let title = ui.selected_app().map(|app| ui.label(app).name).unwrap_or_default();
     let mut block = card(Span::styled(format!(" {} ", fit(&title, area.width.saturating_sub(4) as usize)), theme.title()), theme);
     if focused {
-        block = block.title_bottom(keys(&[("Esc", "back"), ("↑↓", "scroll"), ("?", "help"), ("q", "quit")], theme));
+        block = block.title_bottom(keys(&[("Esc", "back"), ("↑↓", "pick a process"), ("k", "close"), ("?", "help"), ("q", "quit")], theme));
     }
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
     let Some(app) = ui.selected_app() else { return };
-    let lines = detail_lines(app, ui, inner.width as usize, theme);
-    let last = lines.len().saturating_sub(inner.height as usize);
-    ui.detail_scroll = ui.detail_scroll.min(last);
+    let (lines, picked) = detail_lines(app, ui, inner.width as usize, theme);
+    let height = inner.height as usize;
+    // Keep the picked process in view. Without one, show the top.
+    ui.detail_scroll = match picked.filter(|_| focused) {
+        Some(at) => ui.detail_scroll.min(lines.len().saturating_sub(height)).clamp((at + 1).saturating_sub(height), at),
+        None => 0,
+    };
     frame.render_widget(Paragraph::new(lines).scroll((ui.detail_scroll as u16, 0)), inner);
 }
 
-fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+/// Also says which line holds the picked process.
+fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
     let label = ui.label(app);
     let mut lines: Vec<Line> = Vec::new();
     if !label.what.is_empty() {
         lines.extend(wrap(&label.what, width).into_iter().map(Line::from));
+        lines.push(Line::default());
+    }
+    if !label.on_close.is_empty() {
+        lines.push(Line::styled("If you close it", theme.title()));
+        lines.extend(wrap(&label.on_close, width).into_iter().map(Line::from));
         lines.push(Line::default());
     }
     let (bar, word) = weight_text(app.weight(ui.reading.snapshot.mem_total));
@@ -406,11 +423,10 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> Vec<Line<'st
 
     lines.push(Line::default());
     lines.push(Line::styled("Processes", theme.title()));
-    let mut procs: Vec<_> = ui.reading.snapshot.procs.iter().filter(|p| app.pids.binary_search(&p.pid).is_ok()).collect();
-    procs.sort_by_key(|p| std::cmp::Reverse(p.mem));
+    let mut picked = None;
     // Only worth a column when there are parts to tell apart.
     let part_width = if app.parts.len() > 1 { (width / 4).min(24) } else { 0 };
-    for p in procs {
+    for p in ui.processes(app) {
         let command = if p.args.is_empty() { p.comm.clone() } else { p.args.join(" ") };
         let mut spans = vec![Span::raw(format!("{:>7}  {}  ", p.pid, numbers(p.mem, p.cpu)))];
         let mut used = numbers_width + 11;
@@ -421,13 +437,20 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> Vec<Line<'st
             used += part_width + 2;
         }
         spans.push(Span::styled(fit(&command, width.saturating_sub(used)), theme.dim()));
-        lines.push(Line::from(spans));
+        if ui.detail_pid == Some(p.pid) {
+            picked = Some(lines.len());
+            let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
+            lines.push(Line::styled(format!("{text:<width$}"), theme.selected()));
+        } else {
+            lines.push(Line::from(spans));
+        }
     }
-    lines
+    (lines, picked)
 }
 
-fn popup(frame: &mut Frame, area: Rect, title: &'static str, lines: Vec<Line<'static>>, hints: Line<'static>, theme: &Theme) {
-    let width = lines.iter().map(Line::width).chain([hints.width(), title.len()]).max().unwrap_or(0) as u16 + 4;
+fn popup(frame: &mut Frame, area: Rect, title: impl Into<String>, lines: Vec<Line<'static>>, hints: Line<'static>, theme: &Theme) {
+    let title = title.into();
+    let width = lines.iter().map(Line::width).chain([hints.width(), Span::raw(&title).width()]).max().unwrap_or(0) as u16 + 4;
     let height = lines.len() as u16 + 2;
     let area = area.centered(Constraint::Length(width.min(area.width)), Constraint::Length(height.min(area.height)));
     let block = card(Span::styled(title, theme.title()), theme).border_style(theme.accent()).title_bottom(hints);
@@ -437,10 +460,54 @@ fn popup(frame: &mut Frame, area: Rect, title: &'static str, lines: Vec<Line<'st
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+fn close_dialog(frame: &mut Frame, area: Rect, closing: &Closing, theme: &Theme) {
+    let width = (area.width as usize).saturating_sub(8).min(64);
+    let text = |text: &str| wrap(text, width).into_iter().map(Line::from).collect::<Vec<_>>();
+    let mut lines = text(&closing.size);
+    let hints = match (&closing.stage, &closing.verdict) {
+        (Stage::Ask, Verdict::Allowed { .. }) => {
+            if !closing.on_close.is_empty() {
+                lines.extend(text(&closing.on_close));
+            }
+            lines.push(Line::default());
+            lines.extend(text("Unsaved work in it may be lost."));
+            keys(&[("y", "yes, close it"), ("Esc", "cancel")], theme)
+        }
+        (Stage::Ask, Verdict::Protected(why)) => {
+            lines.push(Line::default());
+            lines.extend(text(&format!("telltop will not close this. {why}")));
+            keys(&[("Esc", "back")], theme)
+        }
+        (Stage::Ask, Verdict::Commands(commands)) => {
+            lines.push(Line::default());
+            lines.extend(text("telltop does not run this for you. In a terminal:"));
+            // Never wrapped: a broken command cannot be copied.
+            lines.extend(commands.iter().map(|c| Line::styled(format!("  {c}"), theme.title())));
+            keys(&[("Esc", "back")], theme)
+        }
+        (Stage::Waiting(_), _) => {
+            lines = text(&format!("Closing {}…", closing.name));
+            keys(&[("Esc", "do not wait")], theme)
+        }
+        (Stage::Stubborn(left), _) => {
+            let running = if left.len() == 1 { "1 process is still running." } else { &format!("{} processes are still running.", left.len()) };
+            lines = text(running);
+            lines.extend(text("Forcing ends it at once, without saving anything."));
+            keys(&[("f", "force"), ("Esc", "leave it")], theme)
+        }
+        (Stage::Failed(why), _) => {
+            lines = text(&format!("Could not close it: {why}."));
+            keys(&[("Esc", "back")], theme)
+        }
+    };
+    popup(frame, area, format!(" Close {}? ", fit(&closing.name, width.saturating_sub(10))), lines, hints, theme);
+}
+
 fn help(frame: &mut Frame, area: Rect, theme: &Theme) {
     let rows = [
         ("↑ ↓", "move, also PgUp PgDn Home End and the wheel"),
         ("Enter", "open the program: what is inside, and its processes"),
+        ("k", "close the program, or the process picked in the detail"),
         ("/", "filter by name or explanation"),
         ("m  c", "sort by memory or by CPU"),
         ("Esc", "go back, or clear the filter"),

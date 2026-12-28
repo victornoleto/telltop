@@ -10,6 +10,8 @@ use std::{env, fs};
 pub struct Label {
     pub name: String,
     pub what: String,
+    /// What the user loses by closing it. Only an AI answer has this.
+    pub on_close: String,
 }
 
 pub struct LocalNames {
@@ -64,7 +66,7 @@ impl LocalNames {
             let found = run(Command::new("docker").args(["ps", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}\t{{.Image}}"]));
             let mut found = parse_containers(&found);
             for id in containers {
-                let label = found.remove(&id).unwrap_or(Label { name: format!("container {id}"), what: String::new() });
+                let label = found.remove(&id).unwrap_or(Label { name: format!("container {id}"), what: String::new(), ..Default::default() });
                 self.asked.insert(format!("container:{id}"), label);
             }
         }
@@ -77,7 +79,7 @@ impl LocalNames {
         let id = app.id.split_once(':').map_or(app.id.as_str(), |(_, id)| id);
         let label = match app.kind {
             Kind::Kernel => {
-                return Label { name: "Linux kernel".into(), what: "The core of the system. It cannot be closed.".into() };
+                return Label { name: "Linux kernel".into(), what: "The core of the system. It cannot be closed.".into(), ..Default::default() };
             }
             Kind::Desktop => self
                 .desktop
@@ -88,7 +90,7 @@ impl LocalNames {
         };
         label.cloned().unwrap_or_else(|| {
             let short = if app.kind == Kind::Desktop { id.rsplit('.').next().unwrap_or(id) } else { id };
-            Label { name: short.to_string(), what: String::new() }
+            Label { name: short.to_string(), what: String::new(), ..Default::default() }
         })
     }
 }
@@ -123,7 +125,7 @@ fn index_desktop(index: &mut HashMap<String, Label>, stem: &str, text: &str, lan
         [format!("{key}[{full}]"), format!("{key}[{short}]"), key.to_string()].iter().find_map(|k| fields.get(k.as_str()).copied())
     };
     let Some(name) = localized("Name") else { return };
-    let label = Label { name: name.into(), what: localized("Comment").unwrap_or_default().into() };
+    let label = Label { name: name.into(), what: localized("Comment").unwrap_or_default().into(), ..Default::default() };
 
     let command = fields
         .get("Exec")
@@ -144,9 +146,9 @@ fn index_desktop(index: &mut HashMap<String, Label>, stem: &str, text: &str, lan
 fn unit_label(unit: &str, description: String) -> Label {
     // `org.gnome.Shell@x11` is an address, and its description is the name people know.
     if !description.is_empty() && ["org.", "com.", "snap.", "app-"].iter().any(|p| unit.starts_with(p)) {
-        return Label { name: description, what: String::new() };
+        return Label { name: description, what: String::new(), ..Default::default() };
     }
-    Label { name: unit.into(), what: description }
+    Label { name: unit.into(), what: description, ..Default::default() }
 }
 
 /// `systemctl show` prints one block of `Key=value` lines per unit, separated by blank lines.
@@ -167,7 +169,7 @@ fn parse_containers(text: &str) -> HashMap<String, Label> {
         .filter_map(|line| {
             let mut columns = line.split('\t');
             let (id, name, image) = (columns.next()?, columns.next()?, columns.next()?);
-            Some((id.get(..12)?.to_string(), Label { name: name.into(), what: format!("Container running {image}") }))
+            Some((id.get(..12)?.to_string(), Label { name: name.into(), what: format!("Container running {image}"), ..Default::default() }))
         })
         .collect()
 }
@@ -192,7 +194,7 @@ mod tests {
     #[test]
     fn desktop_file_gives_name_and_translated_comment() {
         let label = names(&[("org.example.Browser", BROWSER)], "pt-BR").label(&app("desktop:org.example.Browser", Kind::Desktop));
-        assert_eq!(label, Label { name: "Web Browser".into(), what: "Acessar a internet".into() });
+        assert_eq!(label, Label { name: "Web Browser".into(), what: "Acessar a internet".into(), ..Default::default() });
         let label = names(&[("org.example.Browser", BROWSER)], "de").label(&app("desktop:org.example.Browser", Kind::Desktop));
         assert_eq!(label.what, "Access the Internet");
     }
@@ -232,6 +234,6 @@ mod tests {
         let units = parse_units("Id=redis-server.service\nDescription=Advanced key-value store\n\nId=x.service\nDescription=x.service\n");
         assert_eq!(units, HashMap::from([("redis-server".into(), "Advanced key-value store".into())]));
         let found = parse_containers("4d9a82ddc130ef977e86bd99\tshop-db-1\tpostgres:18-alpine\nbroken line\n");
-        assert_eq!(found["4d9a82ddc130"], Label { name: "shop-db-1".into(), what: "Container running postgres:18-alpine".into() });
+        assert_eq!(found["4d9a82ddc130"], Label { name: "shop-db-1".into(), what: "Container running postgres:18-alpine".into(), ..Default::default() });
     }
 }
