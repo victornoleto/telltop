@@ -4,7 +4,8 @@ A tool for daily use. The screen has one job: say what weighs on the machine in 
 
 ## Principles
 
-- **Words first.** Name and explanation lead each row. PIDs and command lines live in the detail.
+- **Words first.** A sentence opens the screen. Name and explanation lead each row. PIDs and command lines live in the
+  detail.
 - **Two channels.** Weight is a word and a bar length. The picked item has an arrow. Colour only repeats it: the screen
   must read the same in one colour.
 - **Calm.** Rows do not jump: CPU is averaged over 5 s and the order holds while the user is moving.
@@ -40,8 +41,14 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
 
 ## Layout
 
-- Cards on top: CPU, memory, disk. A history graph takes whatever height is left, so no card has a hole.
+- One sentence on top: how the machine is doing, from numbers alone. A full swap or a busy CPU is not a problem while no
+  program waits for it. A problem looks like a high weight, and for memory and CPU it names the program that uses the most.
+- Cards below it: CPU, memory, disk. A history graph takes whatever height is left, so no card has a hole.
 - Apps below, full width. From 150 columns on, the detail of the selected program sits beside the list.
+- With the detail beside it, the list has 34 columns for an explanation. After it, dimmed, comes what explains the number:
+  `43% in swap`, or the part or folder with at least 40% of the memory.
+- Programs under 10 MB and 0.5% of CPU share the last row, so that every other row is worth reading. `Enter` shows and
+  hides them, and the filter always finds them.
 - Numbers are right-aligned. Units stay with the number, because memory mixes MB and GB.
 - Under 60x16 the screen says which size it needs.
 

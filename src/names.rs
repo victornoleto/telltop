@@ -49,7 +49,7 @@ impl LocalNames {
         Self::with(desktop, language)
     }
 
-    fn with(desktop: HashMap<String, Label>, language: &str) -> Self {
+    pub fn with(desktop: HashMap<String, Label>, language: &str) -> Self {
         Self {
             desktop,
             asked: HashMap::new(),

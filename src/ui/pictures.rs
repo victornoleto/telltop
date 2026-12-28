@@ -5,38 +5,39 @@ use super::*;
 use crate::ai::Advice;
 use crate::collect::Disk;
 use crate::group::{Kind, Part};
+use crate::names::LocalNames;
 use ratatui::style::{Color, Modifier};
 use ratatui::{Terminal, backend::TestBackend};
 
-const APPS: [(&str, u64, f64, &str); 27] = [
-    ("desktop:VS Code", 3686, 6.2, "Code editor for writing software"),
-    ("desktop:Google Chrome", 2560, 3.4, "Web browser for sites and web apps"),
-    ("program:Claude Code", 1140, 14.1, "AI assistant that writes code"),
-    ("service:PostgreSQL 18", 640, 1.3, "Database used by other programs"),
-    ("desktop:Slack", 512, 0.8, "Team chat with channels and calls"),
-    ("desktop:Spotify", 431, 1.9, "Music player that streams songs"),
-    ("service:GNOME Shell", 282, 1.3, "Desktop: windows, bar and menus"),
-    ("container:photos-cache", 210, 0.2, "Redis cache with recent data"),
-    ("kernel:Linux kernel", 188, 0.9, "The core of the system"),
-    ("desktop:Files", 164, 0.1, "File manager for your folders"),
-    ("program:node", 152, 2.2, "Development server of a site"),
-    ("service:Tracker", 121, 0.0, "Indexes your files for search"),
-    ("service:Docker", 96, 0.4, "Runs programs in containers"),
-    ("desktop:Terminal", 88, 0.7, "Window for typing commands"),
-    ("service:Software updates", 74, 0.0, "Looks for new versions"),
-    ("service:Portal", 58, 0.0, "Lets sandboxed apps open files"),
-    ("service:NetworkManager", 47, 0.1, "Connects to Wi-Fi, cable and VPN"),
-    ("service:PipeWire", 41, 0.6, "Sound system: mixes audio"),
-    ("service:journald", 36, 0.0, "Keeps the log of the system"),
-    ("service:Tailscale", 33, 0.1, "Private network of your devices"),
-    ("service:Bluetooth", 22, 0.0, "Pairs headphones and keyboards"),
-    ("service:nginx", 18, 0.0, "Web server that delivers sites"),
-    ("service:CUPS", 12, 0.0, "Printing service"),
-    ("service:Power profiles", 9, 0.0, "Balances speed and battery life"),
-    ("service:Clock sync", 7, 0.0, "Keeps the clock right"),
-    ("service:Firmware updates", 6, 0.0, "Updates the hardware's software"),
-    ("service:cron", 3, 0.0, "Runs scheduled tasks"),
+/// Id, MB of memory and CPU. Names and explanations come from the catalogue, as on a real machine.
+const APPS: [(&str, u64, f64); 25] = [
+    ("desktop:code", 3686, 4.2),
+    ("desktop:google-chrome", 2560, 2.4),
+    ("program:claude", 1140, 18.6),
+    ("service:postgresql@18-main", 640, 1.3),
+    ("kernel", 598, 0.9),
+    ("desktop:slack", 512, 0.8),
+    ("desktop:spotify", 431, 1.1),
+    ("service:org.gnome.Shell@wayland", 282, 1.3),
+    ("container:photos-cache", 210, 0.2),
+    ("desktop:org.gnome.Nautilus", 164, 0.1),
+    ("program:vite", 152, 1.2),
+    ("service:localsearch-3", 121, 0.0),
+    ("service:docker", 96, 0.4),
+    ("desktop:org.gnome.Ptyxis", 88, 0.7),
+    ("service:packagekit", 74, 0.0),
+    ("service:xdg-desktop-portal-gnome", 58, 0.0),
+    ("service:containerd", 54, 0.1),
+    ("service:NetworkManager", 47, 0.1),
+    ("service:pipewire", 41, 0.6),
+    ("service:systemd-journald", 36, 0.0),
+    ("service:tailscaled", 33, 0.1),
+    ("service:snapd", 28, 0.0),
+    ("service:bluetooth", 22, 0.0),
+    ("service:nginx", 18, 0.0),
+    ("service:cups", 12, 0.0),
 ];
+const LIGHT_ONES: u64 = 43;
 
 /// Some minutes in the life of a machine that does not exist.
 fn invented() -> Ui {
@@ -46,7 +47,8 @@ fn invented() -> Ui {
         cpu,
         mem: mb << 20,
     };
-    let mut apps: Vec<App> = APPS.iter().map(|(id, mem, cpu, _)| app(id, *mem, *cpu)).collect();
+    let mut apps: Vec<App> = APPS.iter().map(|(id, mem, cpu)| app(id, *mem, *cpu)).collect();
+    apps.extend((0..LIGHT_ONES).map(|i| app(&format!("service:light-{i}"), 1 + i % 5, 0.0)));
     for (i, app) in apps.iter_mut().enumerate() {
         app.kind = match app.id.split(':').next() {
             Some("desktop") => Kind::Desktop,
@@ -58,25 +60,32 @@ fn invented() -> Ui {
         let start = 9000 + i as i32 * 100;
         app.pids = (start..start + 1 + app.mem as i32 / (300 << 20)).collect();
     }
+    apps[0].swap = 1600 << 20;
     apps[0].pids = (4210..4222).collect();
     apps[0].parts = vec![
-        part("extension:pylance", 1790, 3.1, 4210..4211),
-        part("background", 755, 1.6, 4211..4216),
+        part("extension:pylance", 1790, 1.9, 4210..4211),
+        part("background", 755, 1.1, 4211..4216),
         part("extension:tailwind", 471, 0.2, 4218..4219),
-        part("window", 461, 1.2, 4216..4218),
+        part("window", 461, 0.9, 4216..4218),
         part("main", 209, 0.1, 4219..4222),
     ];
     apps[1].pids = (5100..5126).collect();
     apps[1].parts = vec![
-        part("window", 1900, 2.6, 5100..5124),
-        part("main", 460, 0.6, 5124..5125),
+        part("window", 1900, 1.8, 5100..5124),
+        part("main", 460, 0.4, 5124..5125),
         part("graphics", 200, 0.2, 5125..5126),
+    ];
+    apps[2].pids = (6200..6206).collect();
+    apps[2].parts = vec![
+        part("folder:~/webshop", 707, 17.9, 6200..6203),
+        part("folder:~/blog", 251, 0.4, 6203..6205),
+        part("folder:~/recipes", 182, 0.3, 6205..6206),
     ];
     let editor = "/usr/share/code/code";
     let procs: Vec<Proc> = [
-        (4210, 1790, 3.1, "/home/ana/.vscode/extensions/ms-python.vscode-pylance/dist/server.js --stdio"),
-        (4211, 402, 1.1, "--type=utility --utility-sub-type=node.mojom.NodeService"),
-        (4216, 281, 0.9, "--type=renderer --window=1"),
+        (4210, 1790, 1.9, "/home/ana/.vscode/extensions/ms-python.vscode-pylance/dist/server.js --stdio"),
+        (4211, 402, 0.6, "--type=utility --utility-sub-type=node.mojom.NodeService"),
+        (4216, 281, 0.6, "--type=renderer --window=1"),
         (4218, 471, 0.2, "/home/ana/.vscode/extensions/bradlc.vscode-tailwindcss/dist/tailwindServer.js"),
         (4217, 180, 0.3, "--type=renderer --window=2"),
         (4212, 170, 0.3, "--type=utility --utility-sub-type=node.mojom.NodeService"),
@@ -120,7 +129,7 @@ fn invented() -> Ui {
             mem_total: 32 * GB,
             mem_used: 9 * GB + (wave(40.0, 23.0) * 9.0 * GB as f64) as u64,
             swap_total: 8 * GB,
-            swap_used: GB,
+            swap_used: 21 * GB / 10,
             disk_read: wave(5.0, 3.0) * 2.4e7 * noise(90.0),
             disk_write: wave(9.0, 4.0) * 1.6e7 * (0.4 + 0.6 * noise(91.0)),
             disks: vec![
@@ -137,18 +146,15 @@ fn invented() -> Ui {
         }
         ui.update(Arc::new(Reading { snapshot, apps: apps.clone() }), now);
     }
-    for (id, _, _, what) in APPS {
-        let name = id.split_once(':').unwrap().1.into();
-        ui.labels.insert(id.into(), Label { name, what: what.into(), ..Default::default() });
-    }
-    ui.labels.get_mut("desktop:VS Code").unwrap().on_close =
-        "Unsaved files, terminals and running tasks inside the editor are lost.".into();
-    for (key, name, what) in [
-        ("extension:pylance", "Pylance", "Python support: types and errors as you write."),
-        ("extension:tailwind", "Tailwind CSS", "Suggests style names while you edit pages."),
+    let names = LocalNames::with(HashMap::new(), "en");
+    ui.labels = apps.iter().map(|app| (app.id.clone(), names.label(app))).collect();
+    // What the AI adds.
+    for (id, name, what) in [
+        ("container:photos-cache", "photos-cache", "Recent photos, ready to show again"),
+        ("desktop:code/extension:pylance", "Pylance", "Python support: types and errors as you write."),
+        ("desktop:code/extension:tailwind", "Tailwind CSS", "Suggests style names while you edit pages."),
     ] {
-        let label = Label { name: name.into(), what: what.into(), ..Default::default() };
-        ui.labels.insert(format!("desktop:VS Code/{key}"), label);
+        ui.labels.insert(id.into(), Label { name: name.into(), what: what.into(), ..Default::default() });
     }
     ui
 }
@@ -219,16 +225,16 @@ fn pictures() {
     let tip = |app_id: &str, advice: Advice, why: &str| Suggestion { app_id: app_id.into(), advice, why: why.into() };
     let ready = Diagnosis {
         summary:
-            "The machine is fine: no program is waiting for memory or CPU. VS Code weighs the most, and half of it \
-                  is Pylance, its Python support."
+            "The machine is fine: no program is waiting for memory or CPU. Visual Studio Code weighs the most, and \
+                  half of it is Pylance, its Python support."
                 .into(),
         suggestions: vec![
             tip(
-                "desktop:VS Code",
+                "desktop:code",
                 Advice::Restart,
                 "Pylance alone holds 1.7 GB. Restarting the editor gives most of it back.",
             ),
-            tip("desktop:Spotify", Advice::Close, "It uses 431 MB and plays nothing right now."),
+            tip("desktop:spotify", Advice::Close, "It uses 431 MB and plays nothing right now."),
         ],
     };
     let diagnosing = Diagnosing { id: 1, answer: Answer::Ready(ready), picked: 0 };

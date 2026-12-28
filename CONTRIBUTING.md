@@ -22,9 +22,10 @@ The screen never waits for the other two.
 | `src/collect.rs` | reads `/proc`, `/sys` and cgroups into a `Snapshot` |
 | `src/group.rs` | turns processes into programs, and programs into parts |
 | `src/names.rs` | names already on the machine: `.desktop` files, systemd descriptions, `docker ps` |
+| `src/catalog.rs` | what common programs are, and what is lost by closing them |
 | `src/ai/` | what is sent, how the answer is checked, the cache, and the providers |
 | `src/actions.rs` | what may be closed, and how |
-| `src/ui/` | state in `mod.rs`, drawing in `draw.rs` and `menu.rs`, colours in `theme.rs` |
+| `src/ui/` | state in `mod.rs`, the sentence on top in `headline.rs`, drawing in `draw.rs` and `menu.rs`, colours in `theme.rs` |
 | `src/text.rs` | every text on the screen, by language |
 | `src/config.rs` | the configuration file, the providers and their lists of models |
 
@@ -33,19 +34,32 @@ group of the parent otherwise. A program started in the terminal of an editor is
 
 **Memory.** PSS for your own processes, because RSS counts shared memory once per process: a browser with 2.5 GB adds up
 to 5.8 GB that way. Reading PSS is slow, so each reading spends up to 2 ms on it and follows RSS in between. Services and
-containers use the numbers of their cgroup.
+containers use the numbers of their cgroup. What a program has in swap is part of its number, because closing it frees
+that too. The kernel has what `/proc/meminfo` says that it holds and cannot give back.
 
 ## Rules that do not bend
 
 - The AI returns text. Nothing in `src/ai/` can act on the machine.
-- Argument values, environment, user, home and host names never leave the machine. Tests check it.
+- Argument values, environment, working folders, user, home and host names never leave the machine. Tests check it.
 - Text from processes and from the AI goes through `clean` before it reaches the terminal.
 - A signal goes to a process pinned by PID and start time, never to a PID alone.
+
+## Adding a program
+
+`src/catalog.rs` explains common programs without any AI. `telltop --show-prompt` lists what it does not know on your
+machine, with the name to use as an id. When the program belongs to a family, one line is enough:
+
+```rust
+    Entry { ids: &["mousepad"], name: "Mousepad", ..TEXT_EDITOR },
+```
+
+Otherwise write what it is, in up to 34 characters, and what happens when it closes, in up to 100, in the three languages.
+Say what people notice, such as `The open conversations stop`, and not how it works. The tests check the rest.
 
 ## Adding a language
 
 Copy one of the `Text` blocks in `src/text.rs`, translate it and add it to `Text::ALL`. The compiler finds what is
-missing, and a test finds what does not fit a small screen.
+missing, and a test finds what does not fit a small screen. The catalogue takes one more field with its texts.
 
 ## Models
 

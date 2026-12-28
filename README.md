@@ -5,7 +5,7 @@ A system monitor for Linux that says what your programs are, in plain language.
 Other monitors list hundreds of processes called `node`, `python3` or `chrome`. telltop groups them into the programs you
 know, says what each one does, how much it weighs and what you lose by closing it.
 
-![telltop: graphs of CPU, memory and disk on top. Below them, a list of programs with a plain explanation, memory, CPU and weight in words, and beside it the detail of the selected one: what you lose by closing it, what is inside and its processes](docs/list.png)
+![telltop: a sentence on top says that all is good and which program uses the CPU. Below it, graphs of CPU, memory and disk. Then a list of programs with a plain explanation, memory, CPU and weight in words, and beside it the detail of the selected one: what you lose by closing it, how much of it is in swap, what is inside and its processes](docs/list.png)
 
 ## Install
 
@@ -32,21 +32,26 @@ The first start asks for your language and which AI to use, if any.
 
 ## What it does
 
+- **Says how the machine is doing.** One sentence on top: all is good, or what holds it back, memory, disk or CPU. For
+  memory and CPU it names the program that uses the most.
 - **Programs, not processes.** Thirty Chrome processes are one line. Open it to see what is inside: tabs, extensions,
-  helpers, and every process with its PID.
-- **Honest memory.** Shared memory is counted once, so the numbers add up to what closing a program would give back.
-- **Explained by AI, if you want.** Works with Claude Code, Codex CLI, the Claude API, OpenRouter, OpenAI or a local
-  Ollama. It is off until you choose one, and telltop is useful without it.
+  helpers, the folder of each session of a terminal program, and every process with its PID. What weighs almost nothing
+  shares one row.
+- **Honest memory.** Shared memory is counted once, and what sits in swap is counted too, so a number is what closing the
+  program would give back.
+- **Explained without AI.** It knows more than 300 common programs: what each one is, and what you lose by closing it.
+- **Explained by AI, if you want.** For all the others, such as extensions and your own services. Works with Claude Code,
+  Codex CLI, the Claude API, OpenRouter, OpenAI or a local Ollama. It is off until you choose one.
 - **Closes programs safely.** It says what you lose, asks first, and refuses what would take your session down.
 - **Three languages.** English, português and español, for the screen and for the explanations.
-- **Light.** 7 MB of memory and 0.6% of one CPU thread, with 570 processes and a refresh every 2 seconds.
+- **Light.** 8 MB of memory and 0.5% of one CPU thread, with 560 processes and a refresh every 2 seconds.
 
 From 150 columns on, the detail of the selected program stays beside the list, as above. On a smaller terminal, or to pick
 one of its processes, press `Enter`:
 
 ![The detail of VS Code: what it is, what is lost by closing it, its parts with their memory, and its processes](docs/detail.png)
 
-Press `a` to ask how the machine is doing:
+With an AI, press `a` to ask what would make a difference:
 
 ![A diagnosis: the machine is fine, VS Code weighs the most, and restarting it would free memory](docs/diagnosis.png)
 
@@ -55,7 +60,7 @@ Press `a` to ask how the machine is doing:
 | Key | |
 | --- | --- |
 | `↑` `↓` | move, also with the mouse wheel |
-| `Enter` | open the program |
+| `Enter` | open the program, or show the light ones |
 | `a` | ask the AI how the machine is doing |
 | `k` | close the program, or the process picked inside it |
 | `/` | filter by name or explanation |
@@ -108,11 +113,11 @@ model = "anthropic/claude-haiku-5.5"
 models = ["anthropic/claude-haiku-5.5", "qwen/qwen4-35b-a3b"]
 ```
 
-With any other `language`, such as `fr`, the explanations are in that language and the screen in English.
+With any other `language`, such as `fr`, the AI explains every program in that language, and the screen is in English.
 
 | `provider` | Uses | Needs | Models it comes with |
 | --- | --- | --- | --- |
-| `off` | names already on your machine | nothing | |
+| `off` | the programs that telltop knows and the names on your machine | nothing | |
 | `claude-cli` | the `claude` command | being signed in to it | Claude Haiku 5.5, Sonnet 5.6, Opus 5.6, Fable 5.2 |
 | `codex-cli` | the `codex` command | being signed in to it | GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.3 Astra |
 | `anthropic` | Claude API | `ANTHROPIC_API_KEY`, or a login with the [`ant` CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart) | the same as `claude-cli` |
@@ -140,15 +145,18 @@ api_key_env = "EXAMPLE_API_KEY"
 The two command line providers run a tool that you installed, under your own account, limits and terms of use: check that
 those terms allow it. An API key is the safe choice.
 
-Explanations are kept in `~/.cache/telltop/apps.json`, so each program is asked about once.
+Explanations are kept in `~/.cache/telltop/apps.json`, so each program is asked about once. Those that telltop already
+knows are not asked about at all.
 
 ### What is sent
 
 Names of programs, services, container images, extensions and scripts, the path of programs installed by the system, and,
-for a diagnosis, how much each one uses. **Never** command line arguments, environment variables, container names, window
-titles or your user, home folder and machine names. `telltop --show-prompt` prints all of it.
+for a diagnosis, how much each one uses. **Never** command line arguments, environment variables, the folders that
+programs work in, container names, window titles or your user, home folder and machine names. `telltop --show-prompt`
+prints all of it.
 
-A script is known by its file or folder name, so the name of a project can be sent when it is running on its own.
+A script is known by the name of its package, file or folder, so the name of a project can be sent when it is running on
+its own.
 
 ## Safety
 
@@ -162,6 +170,8 @@ A script is known by its file or folder name, so the name of a project can be se
 - Linux only.
 - Browser tabs have no title outside the browser, so they are counted and not named.
 - Memory of other users' processes is an estimate, because the kernel hides the exact figure.
+- The list adds up to less than the memory in use, because some of it belongs to no program, such as files in `/dev/shm`.
+- Where swap is compressed memory (zram, as in Fedora), closing a program gives back less than its number.
 - `--help` and the errors of the command line are in English only.
 
 ## Uninstall
