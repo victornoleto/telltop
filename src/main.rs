@@ -6,6 +6,7 @@ mod config;
 mod group;
 mod names;
 mod setup;
+mod sockets;
 mod text;
 mod ui;
 
@@ -38,18 +39,23 @@ Usage: telltop [option]
   --help         print this text
 ";
 
+const PORTS_EVERY: Duration = Duration::from_secs(30);
+
 enum Msg {
     Input(Event),
     Reading(Arc<Reading>),
     /// True when they replace what the screen has, instead of adding to it.
     Labels(HashMap<String, Label>, bool),
+    /// By app id.
+    Ports(HashMap<String, Vec<u16>>),
     Notice(String),
     Diagnosis(u64, Result<Diagnosis, String>),
 }
 
 /// Work for the names thread.
 enum Task {
-    Look(Arc<Reading>),
+    /// True when the user is waiting to see who listens on a port.
+    Look(Arc<Reading>, bool),
     /// With the number of the settings it was asked under.
     Answer(u64, Vec<Subject>, Result<HashMap<String, Label>, String>),
 }
@@ -195,7 +201,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, setup: Setup) -> std::io::Result
                 Msg::Input(Event::Mouse(mouse)) => ui.mouse(mouse, now),
                 Msg::Input(_) => Action::None,
                 Msg::Reading(reading) => {
-                    _ = to_names.try_send(Task::Look(reading.clone()));
+                    _ = to_names.try_send(Task::Look(reading.clone(), ui.asks_for_ports()));
                     ui.update(reading, now);
                     Action::None
                 }
@@ -204,6 +210,10 @@ fn run(terminal: &mut ratatui::DefaultTerminal, setup: Setup) -> std::io::Result
                         ui.labels.clear();
                     }
                     ui.labels.extend(labels);
+                    Action::None
+                }
+                Msg::Ports(ports) => {
+                    ui.listening(ports, now);
                     Action::None
                 }
                 Msg::Notice(text) => {
@@ -223,6 +233,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, setup: Setup) -> std::io::Result
                     _ = look.send(Look::Soon);
                 }
                 Action::Diagnose(id) => diagnose(id, &ui, &tx),
+                Action::Ports => _ = to_names.try_send(Task::Look(ui.reading.clone(), true)),
                 Action::Save(before) => {
                     ui.saved(config::save(&config_file(), &before, &ui.config), now);
                     *current.lock().unwrap() = Setup::new(ui.config.clone());
@@ -272,7 +283,8 @@ fn read(collector: &mut collect::Collector) -> Reading {
     Reading { snapshot, apps }
 }
 
-/// Local names first, and what the AI says about them as it arrives.
+/// Local names first, and what the AI says about them as it arrives. Also who listens on which port, because that takes a
+/// command too.
 fn find_names(rx: &Receiver<Task>, to_self: &SyncSender<Task>, tx: &Sender<Msg>, current: &Mutex<Setup>) {
     let owner = Owner::of_this_machine();
     let mut setup = current.lock().unwrap().clone();
@@ -281,6 +293,7 @@ fn find_names(rx: &Receiver<Task>, to_self: &SyncSender<Task>, tx: &Sender<Msg>,
     let mut explainer = setup.explainer();
     let mut sent: HashMap<String, Label> = HashMap::new();
     let mut latest = None;
+    let (mut ports, mut next_ports) = (HashMap::new(), Instant::now());
     while let Ok(task) = rx.recv() {
         let now = Instant::now();
         let new = current.lock().unwrap().clone();
@@ -294,8 +307,18 @@ fn find_names(rx: &Receiver<Task>, to_self: &SyncSender<Task>, tx: &Sender<Msg>,
             sent.clear();
         }
         match task {
-            Task::Look(reading) => {
+            Task::Look(reading, waiting) => {
                 names.learn(&reading.apps);
+                if waiting || now >= next_ports {
+                    let start = Instant::now();
+                    let found = sockets::ports(&reading, &names.ports);
+                    // At most 1% of the time, also on a machine where it takes long.
+                    next_ports = Instant::now() + PORTS_EVERY.max(100 * start.elapsed());
+                    if found != ports {
+                        ports = found.clone();
+                        _ = tx.send(Msg::Ports(found));
+                    }
+                }
                 latest = Some(reading);
             }
             Task::Answer(asked, batch, answer) if asked == version => {

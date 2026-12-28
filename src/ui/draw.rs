@@ -369,10 +369,20 @@ fn app_row(app: &App, ui: &Ui, columns: &Columns, theme: &Theme) -> Line<'static
 
     let what = if label.what.is_empty() { kind_text(app, ui.text) } else { label.what };
     let width = |text: &str| Span::raw(text).width();
-    // On a narrow list it shows only where the explanation stays whole.
+    let what = match ui.wanted_ports(app) {
+        // The port is what the user looks for, so it stays whole and the explanation gets what is left.
+        Some(ports) => {
+            let port = port_text(&ports, ui.text);
+            let left = columns.what.saturating_sub(width(&port) + GAP);
+            if left < 8 { port } else { port + &gap + &fit(&what, left) }
+        }
+        None => what,
+    };
+    // On a narrow list it shows only where the explanation stays whole, and on a wide one it leaves it at least half.
     let remark = remark(app, ui)
         .map(|remark| gap.clone() + &remark)
         .filter(|remark| columns.what >= 40 || width(&what) + width(remark) <= columns.what)
+        .map(|remark| fit(&remark, columns.what.saturating_sub(width(&what)).max(columns.what / 2)))
         .unwrap_or_default();
     let what_width = columns.what.saturating_sub(width(&remark));
     let what = fit(&what, what_width);
@@ -529,6 +539,12 @@ fn origin(app: &App, ui: &Ui) -> String {
     sentences.join(" ")
 }
 
+/// `Port 5432` or `Ports 80 and 443`
+fn port_text(ports: &[u16], t: &Text) -> String {
+    let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+    fill(if ports.len() == 1 { t.port } else { t.ports }, &[&listed(&ports, t)])
+}
+
 /// Also says which line holds the picked process.
 fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
     let (label, t) = (ui.label(app), ui.text);
@@ -554,6 +570,9 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
     // The light programs share a row, not a start.
     if app.id != LIGHT {
         lines.extend(wrap(&origin(app, ui), width).into_iter().map(Line::from));
+    }
+    if let Some(ports) = ui.ports.get(&app.id).filter(|ports| !ports.is_empty()) {
+        lines.push(Line::from(port_text(ports, t) + "."));
     }
 
     let numbers = |mem: u64, cpu: f64| format!("{:>MEM$}  {:>CPU$}", size(mem), format!("{cpu:.1}%"));

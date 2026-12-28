@@ -120,6 +120,8 @@ pub enum Action {
     Diagnose(u64),
     /// The options changed from this to what `config` has. Give the result to `saved`.
     Save(Box<Config>),
+    /// The filter asks for ports. Give who listens right now to `listening`.
+    Ports,
 }
 
 #[derive(Default)]
@@ -164,6 +166,8 @@ impl History {
 pub struct Ui {
     pub reading: Arc<Reading>,
     pub labels: HashMap<String, Label>,
+    /// Where each program listens, by id and in order.
+    ports: HashMap<String, Vec<u16>>,
     pub view: View,
     pub sort: Sort,
     pub filter: String,
@@ -203,6 +207,7 @@ impl Ui {
         Self {
             reading: Arc::new(Reading { snapshot: Snapshot::default(), apps: Vec::new() }),
             labels: HashMap::new(),
+            ports: HashMap::new(),
             view: View::List,
             sort: Sort::Memory,
             filter: String::new(),
@@ -237,6 +242,27 @@ impl Ui {
         let pids = self.selected_app().map(|app| app.pids.clone()).unwrap_or_default();
         self.detail_pid = self.detail_pid.filter(|pid| pids.contains(pid));
         self.follow_closing(now);
+    }
+
+    /// Who listens where, as asked a moment ago.
+    pub fn listening(&mut self, ports: HashMap<String, Vec<u16>>, now: Instant) {
+        self.ports = ports;
+        self.arrange(now);
+    }
+
+    /// True while the list depends on who listens right now.
+    pub fn asks_for_ports(&self) -> bool {
+        self.filter.starts_with(':')
+    }
+
+    /// The ports of a program that the filter is about: those that start with what follows the colon, or only that one
+    /// when somebody listens there. `None` when the filter is about words.
+    fn wanted_ports(&self, app: &App) -> Option<Vec<u16>> {
+        let typed = self.filter.strip_prefix(':')?;
+        let exact = |port: &u16| port.to_string() == typed;
+        let taken = self.ports.values().flatten().any(exact);
+        let wanted = |port: &u16| if taken { exact(port) } else { port.to_string().starts_with(typed) };
+        Some(self.ports.get(&app.id).into_iter().flatten().copied().filter(wanted).collect())
     }
 
     /// Ends the dialog when the processes are gone, or offers force when they take too long.
@@ -364,6 +390,9 @@ impl Ui {
     }
 
     fn matches(&self, app: &App) -> bool {
+        if let Some(ports) = self.wanted_ports(app) {
+            return !ports.is_empty();
+        }
         let wanted = self.filter.to_lowercase();
         let label = self.label(app);
         wanted.is_empty()
@@ -387,7 +416,7 @@ impl Ui {
                 _ => return Action::None,
             }
             self.rearrange(now);
-            return Action::None;
+            return if self.filter == ":" { Action::Ports } else { Action::None };
         }
         if matches!(self.view, View::Close(_)) {
             return self.closing_key(key);
@@ -839,6 +868,96 @@ pub mod tests {
         press(&mut ui, KeyCode::Enter, now);
         assert!(!ui.typing);
         assert_eq!(ui.rows, ["program:redis"], "Enter keeps the filter");
+    }
+
+    #[test]
+    fn a_colon_looks_for_a_port() {
+        let (mut ui, now) =
+            started(vec![app("program:db", 300, 0.0), app("program:web", 200, 0.0), app("program:p80", 100, 0.0)]);
+        let ports = |web: &[u16]| {
+            HashMap::from([("program:db".to_string(), vec![5432]), ("program:web".to_string(), web.to_vec())])
+        };
+        press(&mut ui, KeyCode::Char('/'), now);
+        assert_eq!(press(&mut ui, KeyCode::Char(':'), now), Action::Ports, "what is known may be old");
+        assert_eq!(ui.rows, [""; 0]);
+        ui.listening(ports(&[80, 443, 8080]), now);
+        assert_eq!(ui.rows, ["program:db", "program:web"], "as soon as the answer comes");
+
+        let row = |ui: &mut Ui, name: &str| {
+            screen(ui, 60, 16).lines().find(|l| l.contains(name)).map(String::from).unwrap_or_default()
+        };
+        assert!(row(&mut ui, "db").contains("Port 5432  "), "{}", row(&mut ui, "db"));
+        assert_eq!(press(&mut ui, KeyCode::Char('8'), now), Action::None);
+        assert_eq!(ui.rows, ["program:web"], "80 and 8080 start with it");
+        let text = screen(&mut ui, 120, 30);
+        assert!(text.contains("Ports 80 and 8080  Program, 1 process"), "{text}");
+        press(&mut ui, KeyCode::Char('0'), now);
+        let text = screen(&mut ui, 120, 30);
+        assert!(text.contains("Port 80  Program"), "the exact one leaves the others out: {text}");
+        press(&mut ui, KeyCode::Char('1'), now);
+        assert_eq!(ui.rows, [""; 0], "nobody is there");
+        ui.listening(ports(&[80, 443, 801]), now);
+        assert_eq!(ui.rows, ["program:web"]);
+
+        press(&mut ui, KeyCode::Esc, now);
+        assert_eq!(ui.rows.len(), 3);
+        assert!(!screen(&mut ui, 120, 30).contains("Port"), "only when asked for");
+    }
+
+    #[test]
+    fn a_port_is_never_cut_in_a_narrow_list() {
+        for text in Text::ALL {
+            let mut ui = Ui::new(ME, Config { language: text.tag.into(), ..Default::default() });
+            let now = Instant::now();
+            ui.update(reading(vec![app("program:db", 300, 0.0)]), now);
+            ui.listening(HashMap::from([("program:db".to_string(), vec![55432])]), now);
+            press(&mut ui, KeyCode::Char('/'), now);
+            press(&mut ui, KeyCode::Char(':'), now);
+            let screen = screen(&mut ui, 60, 16);
+            assert!(screen.contains(&format!("{}  ", fill(text.port, &["55432"]))), "{screen}");
+        }
+    }
+
+    #[test]
+    fn a_long_name_inside_does_not_push_the_numbers_away() {
+        let folder = format!("folder:~/{}", "long-name-of-a-project-".repeat(4));
+        let mut agent = app("program:agent", 1000, 12.3);
+        agent.parts = vec![part(&folder, vec![1], 900), part("folder:~", vec![2], 100)];
+        let (mut ui, _) = started(vec![agent]);
+        for width in [60, 100, 120, 149, 200] {
+            let screen = screen(&mut ui, width, 30);
+            let row = screen.lines().find(|l| l.contains("12.3%")).expect("the numbers are on screen");
+            assert!(row.contains("medium"), "{width}: {row}");
+        }
+    }
+
+    #[test]
+    fn the_detail_says_where_a_program_listens() {
+        let (mut ui, now) = started(vec![app("program:web", 200, 0.0)]);
+        press(&mut ui, KeyCode::Enter, now);
+        assert!(!screen(&mut ui, 60, 30).contains("Port"));
+        for (ports, want) in [
+            (&[5432][..], "Port 5432."),
+            (&[80, 443], "Ports 80 and 443."),
+            (&[22199, 33305, 33965, 35035, 47197], "Ports 22199, 33305 and 3 more."),
+        ] {
+            ui.listening(HashMap::from([("program:web".to_string(), ports.to_vec())]), now);
+            let text = screen(&mut ui, 60, 30);
+            assert!(text.lines().any(|l| l.contains(&format!("│ {want}  "))), "{want} in {text}");
+        }
+    }
+
+    #[test]
+    fn the_help_shows_how_to_look_for_a_port_in_every_language() {
+        for text in Text::ALL {
+            let mut ui = Ui::new(ME, Config { language: text.tag.into(), ..Default::default() });
+            press(&mut ui, KeyCode::Char('?'), Instant::now());
+            let screen = screen(&mut ui, 60, 16);
+            for row in text.help_rows {
+                assert!(screen.contains(row), "{row:?} is cut: {screen}");
+            }
+            assert!(text.help_rows[4].contains(":3000"), "{}", text.tag);
+        }
     }
 
     /// Two that weigh, by memory and by CPU, and two that do not.

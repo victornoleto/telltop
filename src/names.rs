@@ -26,6 +26,8 @@ pub struct LocalNames {
     asked: HashMap<String, Label>,
     /// The image each container runs, by app id.
     images: HashMap<String, String>,
+    /// The ports of this machine that lead to each container, by app id.
+    pub ports: HashMap<String, Vec<u16>>,
     text: &'static Text,
     /// False when the texts are in English because telltop does not speak the language of the user.
     speaks: bool,
@@ -54,6 +56,7 @@ impl LocalNames {
             desktop,
             asked: HashMap::new(),
             images: HashMap::new(),
+            ports: HashMap::new(),
             text: Text::of(language),
             speaks: Text::speaking(language).is_some(),
         }
@@ -91,14 +94,15 @@ impl LocalNames {
                 "ps",
                 "--no-trunc",
                 "--format",
-                "{{.ID}}\t{{.Names}}\t{{.Image}}",
+                "{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.Ports}}",
             ]));
             let mut found = parse_containers(&found);
             for id in containers {
                 let mut label = Label { name: format!("container {id}"), ..Default::default() };
-                if let Some((name, image)) = found.remove(&id) {
+                if let Some(Container { name, image, ports }) = found.remove(&id) {
                     label = Label { name, what: fill(self.text.container_running, &[&image]), ..Default::default() };
                     self.images.insert(format!("container:{id}"), image);
+                    self.ports.insert(format!("container:{id}"), ports);
                 }
                 self.asked.insert(format!("container:{id}"), label);
             }
@@ -150,9 +154,9 @@ impl LocalNames {
     }
 }
 
-/// Output of a helper command, empty when it is missing or fails: names are a nicety, not a requirement.
+/// Output of a helper command, empty when it is missing or fails: names and ports are a nicety, not a requirement.
 /// Start it through `timeout`, because a stuck Docker daemon never answers.
-fn run(command: &mut Command) -> String {
+pub fn run(command: &mut Command) -> String {
     let output = command.stdin(Stdio::null()).stderr(Stdio::null()).output();
     output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
@@ -231,13 +235,34 @@ fn parse_units(text: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// Name and image by short id.
-fn parse_containers(text: &str) -> HashMap<String, (String, String)> {
+/// What `docker ps` says about a container.
+#[derive(Debug, Default, PartialEq)]
+struct Container {
+    name: String,
+    image: String,
+    /// Ports of this machine that lead to it.
+    ports: Vec<u16>,
+}
+
+/// `127.0.0.1:3000-3002->80-82/tcp, 8000/tcp` gives 3000, 3001 and 3002. The other one is only open inside.
+fn published(ports: &str) -> Vec<u16> {
+    let range = |one: &str| {
+        let (outside, inside) = one.split_once("->")?;
+        let range = outside.rsplit(':').next().filter(|_| inside.ends_with("/tcp"))?;
+        let (first, last) = range.split_once('-').unwrap_or((range, range));
+        Some(first.parse::<u16>().ok()?..=last.parse().ok()?)
+    };
+    ports.split(", ").filter_map(range).flatten().collect()
+}
+
+/// By short id.
+fn parse_containers(text: &str) -> HashMap<String, Container> {
     text.lines()
         .filter_map(|line| {
             let mut columns = line.split('\t');
             let (id, name, image) = (columns.next()?, columns.next()?, columns.next()?);
-            Some((id.get(..12)?.to_string(), (name.into(), image.into())))
+            let ports = published(columns.next().unwrap_or_default());
+            Some((id.get(..12)?.to_string(), Container { name: name.into(), image: image.into(), ports }))
         })
         .collect()
 }
@@ -367,7 +392,24 @@ mod tests {
             "Id=redis-server.service\nDescription=Advanced key-value store\n\nId=x.service\nDescription=x.service\n",
         );
         assert_eq!(units, HashMap::from([("redis-server".into(), "Advanced key-value store".into())]));
-        let found = parse_containers("4d9a82ddc130ef977e86bd99\tshop-db-1\tpostgres:18-alpine\nbroken line\n");
-        assert_eq!(found, HashMap::from([("4d9a82ddc130".into(), ("shop-db-1".into(), "postgres:18-alpine".into()))]));
+        let found = parse_containers(
+            "4d9a82ddc130ef977e86bd99\tshop-db-1\tpostgres:18-alpine\t127.0.0.1:55432->5432/tcp\nbroken line\n",
+        );
+        let shop = Container { name: "shop-db-1".into(), image: "postgres:18-alpine".into(), ports: vec![55432] };
+        assert_eq!(found, HashMap::from([("4d9a82ddc130".into(), shop)]));
+    }
+
+    #[test]
+    fn only_the_ports_of_this_machine_count() {
+        for (ports, want) in [
+            ("127.0.0.1:55432->5432/tcp", &[55432][..]),
+            ("0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp", &[80, 80, 443]),
+            ("0.0.0.0:3000-3002->3000-3002/tcp", &[3000, 3001, 3002]),
+            ("8000/tcp, 9000/tcp, 127.0.0.1:9443->9443/tcp", &[9443]),
+            ("0.0.0.0:53->53/udp, 0.0.0.0:99999->1/tcp, nonsense", &[]),
+            ("", &[]),
+        ] {
+            assert_eq!(published(ports), want, "{ports:?}");
+        }
     }
 }
