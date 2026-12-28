@@ -429,7 +429,8 @@ fn parts(kind: Kind, members: &[&Proc], roots: &[&Proc]) -> Vec<Part> {
     for p in members {
         let key = match folders.get(&p.pid) {
             Some(folder) => format!("folder:{folder}"),
-            None if roots.iter().any(|r| r.pid == p.pid) => "main".into(),
+            // The threads of the kernel share its memory, which is counted on one of them.
+            None if kind == Kind::Kernel || roots.iter().any(|r| r.pid == p.pid) => "main".into(),
             None => part_key(p, roots[0], &root_name),
         };
         let part = parts.entry(key.clone()).or_insert_with(|| Part { key, pids: Vec::new(), cpu: 0.0, mem: 0 });
@@ -561,6 +562,7 @@ mod tests {
         assert_eq!(app_of(&apps, 2).id, "kernel");
         assert_eq!(app_of(&apps, 50).id, "kernel");
         assert_eq!(app_of(&apps, 50).kind, Kind::Kernel);
+        assert_eq!(app_of(&apps, 50).parts.len(), 1, "they share its memory, so there is nothing to tell apart");
     }
 
     #[test]

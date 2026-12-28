@@ -1275,7 +1275,11 @@ static ENTRIES: &[Entry] = &[
         pt: ("Dá prioridade ao som", "O som pode falhar quando o computador está ocupado."),
         es: ("Da prioridad al sonido", "El sonido puede cortarse cuando el equipo está ocupado."),
     },
-    Entry { ids: &["tracker-miner-fs", "localsearch"], name: "GNOME Search", ..FILE_SEARCH },
+    Entry {
+        ids: &["tracker-miner-fs", "tracker-miner-fs-3", "localsearch", "localsearch-3"],
+        name: "GNOME Search",
+        ..FILE_SEARCH
+    },
     Entry { ids: &["baloo_file", "kde-baloo"], name: "Baloo", ..FILE_SEARCH },
     Entry {
         ids: &[
@@ -1354,10 +1358,11 @@ mod tests {
         for (id, wanted) in [
             ("service:postgresql@18-main", "PostgreSQL 18-main"),
             ("service:php8.5-fpm", "PHP-FPM 8.5"),
+            ("user-service:localsearch-3", "GNOME Search"),
             ("program:python3.12", "Python 3.12"),
             ("program:gcc-13", "GCC 13"),
             ("desktop:gimp-3.0", "GIMP 3.0"),
-            ("user-service:tracker-miner-fs-3", "GNOME Search 3"),
+            ("user-service:tracker-miner-fs-3", "GNOME Search"),
             ("service:redis-server@6380", "Redis 6380"),
             // The instance says nothing to people when it is not a number.
             ("user-service:org.gnome.Shell@x11", "GNOME Shell"),
