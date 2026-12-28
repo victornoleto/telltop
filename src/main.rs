@@ -1,5 +1,6 @@
 mod actions;
 mod ai;
+mod catalog;
 mod collect;
 mod config;
 mod group;
@@ -308,7 +309,11 @@ fn find_names(rx: &Receiver<Task>, to_self: &SyncSender<Task>, tx: &Sender<Msg>,
             names.learn(&reading.apps);
         }
         let Some(reading) = &latest else { continue };
-        let subjects = if setup.config.ai() { ai::subjects(reading, |id| names.image(id), &owner) } else { Vec::new() };
+        let subjects = if setup.config.ai() {
+            ai::subjects(reading, |id| names.image(id), |app| names.explains(app), &owner)
+        } else {
+            Vec::new()
+        };
         let mut labels = explainer.labels(reading, &names, &subjects);
         labels.values_mut().for_each(|l| {
             *l = Label { name: ui::clean(&l.name), what: ui::clean(&l.what), on_close: ui::clean(&l.on_close) }
@@ -369,7 +374,7 @@ fn look_once(setup: &Setup) -> (Reading, HashMap<String, Label>, Vec<Subject>) {
     let reading = read(&mut collector);
     let mut names = names.join().expect("reading menu entries does not panic");
     names.learn(&reading.apps);
-    let subjects = ai::subjects(&reading, |id| names.image(id), &Owner::of_this_machine());
+    let subjects = ai::subjects(&reading, |id| names.image(id), |app| names.explains(app), &Owner::of_this_machine());
     let known: &[Subject] = if setup.config.ai() { &subjects } else { &[] };
     let labels = setup.explainer().labels(&reading, &names, known);
     (reading, labels, subjects)

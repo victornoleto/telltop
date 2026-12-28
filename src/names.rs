@@ -1,5 +1,8 @@
-//! Names and descriptions that are already on the machine, so the list reads well before (or without) any AI.
+//! Names and descriptions that are already on the machine or in the catalogue, so the list reads well before (or without)
+//! any AI.
 
+use crate::ai::merge;
+use crate::catalog;
 use crate::group::{App, Kind};
 use crate::text::{Text, fill};
 use serde::{Deserialize, Serialize};
@@ -12,7 +15,7 @@ use std::{env, fs};
 pub struct Label {
     pub name: String,
     pub what: String,
-    /// What the user loses by closing it. Only an AI answer has this.
+    /// What the user loses by closing it. Only the catalogue and the AI know this.
     pub on_close: String,
 }
 
@@ -24,6 +27,8 @@ pub struct LocalNames {
     /// The image each container runs, by app id.
     images: HashMap<String, String>,
     text: &'static Text,
+    /// False when the texts are in English because telltop does not speak the language of the user.
+    speaks: bool,
 }
 
 impl LocalNames {
@@ -41,7 +46,17 @@ impl LocalNames {
                 }
             }
         }
-        Self { desktop, asked: HashMap::new(), images: HashMap::new(), text: Text::of(language) }
+        Self::with(desktop, language)
+    }
+
+    fn with(desktop: HashMap<String, Label>, language: &str) -> Self {
+        Self {
+            desktop,
+            asked: HashMap::new(),
+            images: HashMap::new(),
+            text: Text::of(language),
+            speaks: Text::speaking(language).is_some(),
+        }
     }
 
     /// Looks up services and containers not seen before. Runs `systemctl` and `docker`, so keep it off the screen thread.
@@ -95,12 +110,22 @@ impl LocalNames {
         self.images.get(id).cloned()
     }
 
-    pub fn label(&self, app: &App) -> Label {
-        if let Some(label) = self.asked.get(&app.id) {
-            return label.clone();
+    /// True when there is nothing left to ask the AI about the program itself.
+    pub fn explains(&self, app: &App) -> bool {
+        self.speaks && self.known(app).is_some()
+    }
+
+    fn known(&self, app: &App) -> Option<Label> {
+        match app.kind {
+            // The name of a container is the owner's own. The image says what runs in it.
+            Kind::Container => catalog::find(&format!("image:{}", without_tag(self.images.get(&app.id)?)), self.text),
+            _ => catalog::find(&app.id, self.text),
         }
+    }
+
+    pub fn label(&self, app: &App) -> Label {
         let id = app.id.split_once(':').map_or(app.id.as_str(), |(_, id)| id);
-        let label = match app.kind {
+        let menu = match app.kind {
             Kind::Kernel => {
                 return Label {
                     name: self.text.kernel.into(),
@@ -115,10 +140,13 @@ impl LocalNames {
             Kind::Program => self.desktop.get(&id.to_lowercase()),
             Kind::Service | Kind::Container => None,
         };
-        label.cloned().unwrap_or_else(|| {
+        let local = self.asked.get(&app.id).or(menu).cloned().unwrap_or_else(|| {
             let short = if app.kind == Kind::Desktop { id.rsplit('.').next().unwrap_or(id) } else { id };
             Label { name: short.to_string(), what: String::new(), ..Default::default() }
-        })
+        });
+        let Some(known) = self.known(app) else { return local };
+        // Without a menu entry, the local name is only an identifier.
+        merge(if menu.is_none() && app.kind == Kind::Desktop { Kind::Program } else { app.kind }, &local, &known)
     }
 }
 
@@ -127,6 +155,12 @@ impl LocalNames {
 fn run(command: &mut Command) -> String {
     let output = command.stdin(Stdio::null()).stderr(Stdio::null()).output();
     output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+}
+
+/// `localhost:5000/acme/shop:1.2` gives `localhost:5000/acme/shop`.
+fn without_tag(image: &str) -> &str {
+    let name = image.rfind('/').map_or(0, |at| at + 1);
+    &image[..image[name..].find([':', '@']).map_or(image.len(), |at| name + at)]
 }
 
 fn desktop_dirs() -> Vec<PathBuf> {
@@ -220,7 +254,7 @@ mod tests {
         for (stem, text) in files {
             index_desktop(&mut desktop, stem, text, language);
         }
-        LocalNames { desktop, asked: HashMap::new(), images: HashMap::new(), text: Text::of(language) }
+        LocalNames::with(desktop, language)
     }
     const BROWSER: &str = "#!/usr/bin/env xdg-open\n[Desktop Entry]\nName=Web Browser\nComment=Access the Internet\nComment[pt_BR]=Acessar a internet\n\
         Exec=/usr/bin/web-browser-stable %U\n[Desktop Action new-window]\nName=New Window\n";
@@ -241,19 +275,19 @@ mod tests {
     #[test]
     fn an_app_without_a_matching_file_is_found_by_its_command_or_keeps_a_readable_name() {
         let names = names(
-            &[("editor", "[Desktop Entry]\nName=Nice Editor\nExec=/usr/share/ed/vscodium --new-window %F\n")],
+            &[("editor", "[Desktop Entry]\nName=Nice Editor\nExec=/usr/share/ed/nicedit --new-window %F\n")],
             "en",
         );
-        assert_eq!(names.label(&app("desktop:com.example.VSCodium", Kind::Desktop)).name, "Nice Editor");
-        assert_eq!(names.label(&app("program:vscodium", Kind::Program)).name, "Nice Editor");
+        assert_eq!(names.label(&app("desktop:com.example.NicEdit", Kind::Desktop)).name, "Nice Editor");
+        assert_eq!(names.label(&app("program:nicedit", Kind::Program)).name, "Nice Editor");
         assert_eq!(names.label(&app("desktop:org.gnome.Unknown", Kind::Desktop)).name, "Unknown");
-        assert_eq!(names.label(&app("program:cargo", Kind::Program)).name, "cargo");
+        assert_eq!(names.label(&app("program:mytool", Kind::Program)).name, "mytool");
     }
 
     #[test]
     fn a_shared_launcher_does_not_name_every_program_it_starts() {
         let names = names(&[("game", "[Desktop Entry]\nName=Some Game\nExec=python3 /opt/game.py\n")], "en");
-        assert_eq!(names.label(&app("program:python3", Kind::Program)).name, "python3");
+        assert_ne!(names.label(&app("program:python3", Kind::Program)).name, "Some Game");
     }
 
     #[test]
@@ -272,6 +306,58 @@ mod tests {
         assert_eq!(unit_label("org.example.Thing", String::new()).name, "org.example.Thing");
         let nginx = unit_label("nginx", "A web server".into());
         assert_eq!((nginx.name.as_str(), nginx.what.as_str()), ("nginx", "A web server"));
+    }
+
+    #[test]
+    fn common_programs_are_explained_without_any_ai() {
+        let mut names = names(&[("org.mozilla.firefox", "[Desktop Entry]\nName=Web Fox\nComment=Browse\n")], "pt-BR");
+        for (id, name, what) in
+            [("service:mysql@8-main", "mysql@8-main", "MySQL Server"), ("service:mine", "mine", "My own")]
+        {
+            names.asked.insert(id.into(), Label { name: name.into(), what: what.into(), ..Default::default() });
+        }
+        for (id, name, image) in
+            [("container:a", "shop-db-1", "postgres:18-alpine"), ("container:b", "shop-1", "acme/shop:latest")]
+        {
+            names.images.insert(id.into(), image.into());
+            names.asked.insert(id.into(), Label { name: name.into(), what: image.into(), ..Default::default() });
+        }
+        let label = |id: &str, kind: Kind| names.label(&app(id, kind));
+        let database = "Banco de dados usado por outros programas";
+        for (id, kind, name, what) in [
+            ("desktop:org.mozilla.firefox", Kind::Desktop, "Web Fox", "Navegador de internet"),
+            ("desktop:x-terminal-emulator", Kind::Desktop, "Terminal", "Janela para digitar comandos"),
+            ("service:mysql@8-main", Kind::Service, "MySQL 8-main", database),
+            ("container:a", Kind::Container, "shop-db-1", database),
+            ("container:b", Kind::Container, "shop-1", "acme/shop:latest"),
+            ("service:mine", Kind::Service, "mine", "My own"),
+            ("kernel", Kind::Kernel, "Kernel do Linux", "O núcleo do sistema. Não pode ser fechado."),
+        ] {
+            let label = label(id, kind);
+            assert_eq!((label.name.as_str(), label.what.as_str()), (name, what), "{id}");
+        }
+        assert!(label("container:a", Kind::Container).on_close.starts_with("Os programas"));
+        assert_eq!(label("user-service:gvfs-daemon", Kind::Service).name, "gvfs-daemon", "no better name");
+    }
+
+    #[test]
+    fn another_language_still_gets_its_explanations_from_the_ai() {
+        let explains = |language: &str, id: &str| names(&[], language).explains(&app(id, Kind::Program));
+        for language in ["en", "pt-BR", "pt", "es-MX"] {
+            assert!(explains(language, "program:claude"), "{language}");
+            assert!(!explains(language, "program:mine"), "{language}");
+        }
+        assert!(!explains("fr", "program:claude"));
+        let label = names(&[], "fr").label(&app("program:claude", Kind::Program));
+        assert_eq!(label.what, "Coding assistant in the terminal", "until the answer comes");
+    }
+
+    #[test]
+    fn the_name_of_an_image_ends_before_its_tag() {
+        for image in ["postgres", "postgres:18-alpine", "postgres@sha256:ab12", "postgres:18@sha256:ab12"] {
+            assert_eq!(without_tag(image), "postgres");
+        }
+        assert_eq!(without_tag("localhost:5000/acme/shop:1.2"), "localhost:5000/acme/shop");
     }
 
     #[test]

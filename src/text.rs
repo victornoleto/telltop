@@ -186,8 +186,12 @@ impl Text {
 
     /// English for a language that telltop does not speak.
     pub fn of(tag: &str) -> &'static Text {
+        Self::speaking(tag).unwrap_or(&EN)
+    }
+
+    pub fn speaking(tag: &str) -> Option<&'static Text> {
         let short = |tag: &str| tag.split(['-', '_']).next().unwrap_or_default().to_lowercase();
-        Self::ALL.into_iter().find(|text| short(text.tag) == short(tag)).unwrap_or(&EN)
+        Self::ALL.into_iter().find(|text| short(text.tag) == short(tag))
     }
 }
 
@@ -354,7 +358,7 @@ static EN: Text = Text {
     place: "{} of {}",
     off: "Off",
     custom: "Custom server",
-    off_hint: "Shows only the names that this machine already has.",
+    off_hint: "Explains only the programs that telltop already knows.",
     command_hint: "Runs the command {}, with the account you are signed in to.",
     key_hint: "Uses the key in {}.",
     anthropic_hint: "Uses ANTHROPIC_API_KEY, or a login with the ant command.",
@@ -383,7 +387,7 @@ static EN: Text = Text {
     setup_sent: "It sends program names and how much they use, never arguments, documents or your user name.",
     setup_show: "To see exactly what would be sent: telltop --show-prompt",
     setup_later: "All of this can be changed later in the options, with Esc.",
-    setup_off: "No AI, only the names that this machine already has",
+    setup_off: "No AI, only the programs that telltop already knows",
     setup_account: "{}, with the account you are signed in to",
     setup_key: "{}, with the key in {}",
     setup_local: "{}, on this machine",
@@ -532,7 +536,7 @@ static PT_BR: Text = Text {
     place: "{} de {}",
     off: "Desligada",
     custom: "Outro servidor",
-    off_hint: "Mostra só os nomes que esta máquina já tem.",
+    off_hint: "Explica só os programas que o telltop já conhece.",
     command_hint: "Executa o comando {}, com a conta em que você já entrou.",
     key_hint: "Usa a chave que está em {}.",
     anthropic_hint: "Usa ANTHROPIC_API_KEY, ou um login com o comando ant.",
@@ -561,7 +565,7 @@ static PT_BR: Text = Text {
     setup_sent: "Ele envia nomes de programas e quanto eles usam, nunca argumentos, documentos ou o seu usuário.",
     setup_show: "Para ver exatamente o que seria enviado: telltop --show-prompt",
     setup_later: "Tudo isto pode ser mudado depois nos ajustes, com Esc.",
-    setup_off: "Sem IA, só com os nomes que esta máquina já tem",
+    setup_off: "Sem IA, só com os programas que o telltop já conhece",
     setup_account: "{}, com a conta em que você já entrou",
     setup_key: "{}, com a chave em {}",
     setup_local: "{}, nesta máquina",
@@ -710,7 +714,7 @@ static ES: Text = Text {
     place: "{} de {}",
     off: "Apagada",
     custom: "Otro servidor",
-    off_hint: "Muestra solo los nombres que esta máquina ya tiene.",
+    off_hint: "Explica solo los programas que telltop ya conoce.",
     command_hint: "Ejecuta el comando {}, con la cuenta en la que ya entraste.",
     key_hint: "Usa la clave que está en {}.",
     anthropic_hint: "Usa ANTHROPIC_API_KEY, o un inicio de sesión con el comando ant.",
@@ -739,7 +743,7 @@ static ES: Text = Text {
     setup_sent: "Envía nombres de programas y cuánto usan, nunca argumentos, documentos ni tu nombre de usuario.",
     setup_show: "Para ver exactamente lo que se enviaría: telltop --show-prompt",
     setup_later: "Todo esto se puede cambiar después en los ajustes, con Esc.",
-    setup_off: "Sin IA, solo con los nombres que esta máquina ya tiene",
+    setup_off: "Sin IA, solo con los programas que telltop ya conoce",
     setup_account: "{}, con la cuenta en la que ya entraste",
     setup_key: "{}, con la clave en {}",
     setup_local: "{}, en esta máquina",

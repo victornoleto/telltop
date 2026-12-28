@@ -192,7 +192,7 @@ mod tests {
     fn answers_replace_local_labels_and_stay_when_the_program_gets_lighter() {
         let (mut e, mut reading) = (explainer("labels"), reading());
         let names = LocalNames::load("en");
-        let all = subjects(&reading, image, &owner());
+        let all = subjects(&reading, image, |_| false, &owner());
         let part = "desktop:com.example.Editor/extension:pub.big-thing";
         assert!(!e.labels(&reading, &names, &all).contains_key(part));
         let batch = e.next(&all, Instant::now());

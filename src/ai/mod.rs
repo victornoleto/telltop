@@ -126,8 +126,13 @@ pub fn keys(app: &App) -> Vec<String> {
 }
 
 /// What the model needs to recognise each program, heaviest first, and nothing about the person using them.
-/// `image` gives the image of a container, by app id.
-pub fn subjects(reading: &Reading, image: impl Fn(&str) -> Option<String>, owner: &Owner) -> Vec<Subject> {
+/// `image` gives the image of a container, by app id. `explained` says what telltop explains by itself.
+pub fn subjects(
+    reading: &Reading,
+    image: impl Fn(&str) -> Option<String>,
+    explained: impl Fn(&App) -> bool,
+    owner: &Owner,
+) -> Vec<Subject> {
     let mut all = Vec::new();
     for app in &reading.apps {
         let id = app.id.split_once(':').map_or(app.id.as_str(), |(_, id)| id);
@@ -145,7 +150,8 @@ pub fn subjects(reading: &Reading, image: impl Fn(&str) -> Option<String>, owner
         };
         let name = redact(&name, owner);
         let root = reading.snapshot.procs.iter().find(|p| Some(&p.pid) == app.roots.first());
-        for key in keys(app) {
+        let known = explained(app);
+        for key in keys(app).into_iter().filter(|key| !known || *key != app.id) {
             all.push(match key.strip_prefix(&format!("{}/", app.id)) {
                 None => Subject {
                     key,
@@ -456,7 +462,7 @@ pub mod tests {
 
     #[test]
     fn nothing_private_is_sent() {
-        let all = subjects(&reading(), image, &owner());
+        let all = subjects(&reading(), image, |_| false, &owner());
         let prompt = explain_prompt(&all, "pt-BR");
         for private in ["hunter2", "secret-plan", "ana", "clients", "acme-build", "/home", "abababababab"] {
             assert!(!prompt.to_lowercase().contains(private), "{private:?} leaked in\n{prompt}");
@@ -468,7 +474,7 @@ pub mod tests {
 
     #[test]
     fn only_what_weighs_something_is_worth_a_question() {
-        let keys: Vec<String> = subjects(&reading(), image, &owner()).into_iter().map(|s| s.key).collect();
+        let keys: Vec<String> = subjects(&reading(), image, |_| false, &owner()).into_iter().map(|s| s.key).collect();
         assert!(keys.contains(&"desktop:com.example.Editor".into()));
         assert!(keys.contains(&"desktop:com.example.Editor/extension:pub.big-thing".into()));
         assert!(!keys.iter().any(|k| k.contains("tiny")), "{keys:?}");
@@ -477,7 +483,7 @@ pub mod tests {
 
     #[test]
     fn an_answer_is_matched_by_id_and_cleaned() {
-        let all = subjects(&reading(), image, &owner());
+        let all = subjects(&reading(), image, |_| false, &owner());
         let at = |key: &str| all.iter().position(|s| s.key == key).unwrap().to_string();
         let long = "x".repeat(900);
         let answer = json!({"programs": [
@@ -535,6 +541,16 @@ pub mod tests {
         );
         let odd = json!({"summary": "x", "suggestions": [tip("0", "rm -rf /")]});
         assert!(read_diagnosis(&odd, &ids).is_none(), "an unknown action is not an action");
+    }
+
+    #[test]
+    fn what_telltop_explains_by_itself_is_not_asked() {
+        let editor = "desktop:com.example.Editor";
+        let all = subjects(&reading(), image, |app| app.id == editor, &owner());
+        let keys: Vec<&str> = all.iter().map(|s| s.key.as_str()).collect();
+        assert!(!keys.contains(&editor), "{keys:?}");
+        assert!(keys.iter().any(|key| key.starts_with(&format!("{editor}/"))), "its parts are: {keys:?}");
+        assert!(keys.contains(&"service:mysql"), "{keys:?}");
     }
 
     #[test]

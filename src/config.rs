@@ -265,7 +265,7 @@ theme = "{theme}"   # {themes}
 refresh_ms = 2000
 
 [ai]
-# off         only the names this machine already has
+# off         only the programs that telltop already knows
 # claude-cli  the Claude Code you are signed in to
 # codex-cli   the Codex CLI you are signed in to
 # anthropic   Claude API, with ANTHROPIC_API_KEY or `ant auth login`
