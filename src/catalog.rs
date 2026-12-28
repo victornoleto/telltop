@@ -156,7 +156,7 @@ const FILES: Entry = Entry {
     ids: &[],
     name: "",
     en: ("File manager", "Its windows close, and a copy in progress stops."),
-    pt: ("Gerenciador de arquivos", "As janelas dele fecham, e uma cópia em andamento para."),
+    pt: ("Gerenciador de arquivos", "As janelas dele fecham, e uma cópia em andamento é interrompida."),
     es: ("Gestor de archivos", "Sus ventanas se cierran y una copia en curso se detiene."),
 };
 const STORE: Entry = Entry {
@@ -233,7 +233,7 @@ const BUILD: Entry = Entry {
     ids: &[],
     name: "",
     en: ("Turns source code into programs", "The build in progress stops, and has to be started again."),
-    pt: ("Transforma código em programas", "A compilação em andamento para, e é preciso começar de novo."),
+    pt: ("Transforma código em programas", "A compilação em andamento se perde, e é preciso começar de novo."),
     es: ("Convierte código en programas", "La compilación en curso se detiene y hay que empezarla de nuevo."),
 };
 const PACKAGES: Entry = Entry {
@@ -351,7 +351,7 @@ const MEDIA_SERVER: Entry = Entry {
     ids: &[],
     name: "",
     en: ("Films and music for other devices", "What is playing on the other devices stops."),
-    pt: ("Filmes e músicas para a casa toda", "O que está tocando nos outros aparelhos para."),
+    pt: ("Filmes e músicas para a casa toda", "Os outros aparelhos param de tocar."),
     es: ("Películas y música para la casa", "Se detiene lo que se reproduce en los otros dispositivos."),
 };
 const CODE_HOST: Entry = Entry {
@@ -556,7 +556,7 @@ const SOUND: Entry = Entry {
     ids: &[],
     name: "",
     en: ("Sound system", "The sound stops. Some programs only get it back when you open them again."),
-    pt: ("Sistema de som", "O som para. Alguns programas só voltam a ter som quando abertos de novo."),
+    pt: ("Sistema de som", "Tudo fica sem som. Alguns programas só voltam a ter som quando abertos de novo."),
     es: ("Sistema de sonido", "El sonido se detiene. Algunos programas solo lo recuperan al abrirlos de nuevo."),
 };
 const PHONE: Entry = Entry {
@@ -1293,7 +1293,10 @@ static ENTRIES: &[Entry] = &[
         ],
         name: "",
         en: ("Trash, phones and network folders", "They leave the file manager until it is back."),
-        pt: ("Lixeira, celular e pastas de rede", "Eles somem do gerenciador de arquivos até ele voltar."),
+        pt: (
+            "Lixeira, celular e pastas de rede",
+            "A lixeira e os celulares somem do gerenciador de arquivos até ele voltar.",
+        ),
         es: ("Papelera y carpetas de red", "Desaparecen del gestor de archivos hasta que vuelva."),
     },
     Entry {
@@ -1317,7 +1320,7 @@ static ENTRIES: &[Entry] = &[
         ids: &["evolution-source-registry", "evolution-calendar-factory", "evolution-addressbook-factory"],
         name: "",
         en: ("Calendar and contacts", "They are not updated until it is back."),
-        pt: ("Agenda e contatos", "Eles não são atualizados até ele voltar."),
+        pt: ("Agenda e contatos", "A agenda e os contatos não são atualizados até ele voltar."),
         es: ("Agenda y contactos", "No se actualizan hasta que vuelva."),
     },
     Entry {
