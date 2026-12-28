@@ -9,10 +9,10 @@ pub use cache::Cache;
 pub use explainer::{BATCH, Explainer};
 
 use crate::config::{Connection, Provider};
-use crate::group::{App, Kind, Part, Proc};
+use crate::group::{App, BUSY_DISK, BUSY_NET, Kind, Part, Proc};
 use crate::names::Label;
 use crate::text::{Text, fill};
-use crate::ui::{Reading, clean, fit, lasted, roughly, size};
+use crate::ui::{Reading, clean, fit, lasted, roughly, size, speed};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -294,10 +294,17 @@ pub fn diagnose_prompt(
     let percent = |part: u64, all: u64| (100.0 * part as f64 / all.max(1) as f64).round();
     let tenth = |n: f64| (n * 10.0).round() / 10.0;
     let mut apps: Vec<&App> = reading.apps.iter().collect();
-    let load = |a: &App| 100.0 * a.mem as f64 / s.mem_total.max(1) as f64 + a.cpu;
+    // Whoever keeps the network, a disk or the graphics card busy may weigh nothing in memory and CPU.
+    let load = |a: &App| {
+        let share = |of: f64, all: f64, busy: f64| 100.0 * of / all.max(busy);
+        let (net, disk) = (share(a.uses.net, s.net, BUSY_NET), share(a.uses.disk, s.disk, BUSY_DISK));
+        share(a.mem as f64, s.mem_total as f64, 1.0) + a.cpu + a.uses.gpu + net + disk
+    };
     apps.sort_by(|a, b| load(b).total_cmp(&load(a)));
     apps.truncate(15);
 
+    let moving = |bytes: f64| Some(speed(bytes)).filter(|text| *text != speed(0.0));
+    let whole = |percent: f64| Some(percent.round()).filter(|percent| *percent > 0.0);
     let programs: Vec<Value> = apps
         .iter()
         .enumerate()
@@ -306,7 +313,7 @@ pub fn diagnose_prompt(
             // A container's name is the owner's own, so its description speaks for it.
             let name = if app.kind == Kind::Container { &label.what } else { &label.name };
             let heaviest = app.parts.first().filter(|part| app.parts.len() > 1 && part.folder().is_none());
-            json!({
+            let program = json!({
                 "id": i.to_string(),
                 "name": redact(name, owner),
                 // As the screen shows them, so that the answer does not name another number than the list.
@@ -317,14 +324,19 @@ pub fn diagnose_prompt(
                 "processes": app.pids.len(),
                 "running_for": lasted(app.age),
                 "unused_for": app.unused.map(roughly),
+                "network": moving(app.uses.net),
+                "disk": moving(app.uses.disk),
+                "gpu_percent": whole(app.uses.gpu),
+                "gpu_memory": Some(app.uses.gpu_mem).filter(|bytes| *bytes >= 1 << 20).map(size),
                 "heaviest_part": heaviest.map(|part| json!({
                     "name": redact(part.key.trim_start_matches("extension:"), owner),
                     "percent_of_program": percent(part.mem, app.parts.iter().map(|p| p.mem).sum()),
                 })),
-            })
+            });
+            without_nulls(program)
         })
         .collect();
-    let machine = json!({
+    let machine = without_nulls(json!({
         "memory_total": size(s.mem_total),
         "memory_used": size(s.mem_used),
         "swap_used": size(s.swap_used),
@@ -333,8 +345,13 @@ pub fn diagnose_prompt(
         "time_waiting_for_cpu_percent": tenth(s.cpu_pressure.into()),
         "time_waiting_for_disk_percent": tenth(s.io_pressure.into()),
         "threads": s.cores.len(),
+        "network": moving(s.net),
+        "disk": moving(s.disk),
+        "gpu_percent": s.gpu.and_then(whole),
+        "gpu_memory_used": s.gpu_mem.map(|(used, _)| size(used)),
+        "gpu_memory_total": s.gpu_mem.map(|(_, total)| size(total)),
         "heaviest_programs": programs,
-    });
+    }));
     let prompt = format!(
         "Say how this computer is doing. Write in this language: {language}.\n\
         - summary: up to three short sentences on whether it is fine and what weighs the most.\n\
@@ -343,10 +360,19 @@ pub fn diagnose_prompt(
         Waiting near 0 means that no program is held back: memory in use is not a problem by itself.\n\
         memory of a program includes in_swap, the part that it has not used for a while and that sits on disk.\n\
         unused_for: it waits for the user in a terminal, where nothing was typed or shown for this long. It may be forgotten.\n\
-        cpu_percent is a share of the whole machine.\n\n\
+        cpu_percent is a share of the whole machine.\n\
+        network, disk and gpu are what is in use now. A program without one of them uses little of it or cannot be measured.\n\n\
         {machine}"
     );
     (prompt, apps.iter().map(|a| a.id.clone()).collect())
+}
+
+/// What is not there would only make the question longer.
+fn without_nulls(mut value: Value) -> Value {
+    if let Some(fields) = value.as_object_mut() {
+        fields.retain(|_, field| !field.is_null());
+    }
+    value
 }
 
 pub fn diagnose_schema() -> Value {
@@ -403,7 +429,7 @@ fn one_line(error: &str) -> String {
 pub mod tests {
     use super::*;
     use crate::collect::Snapshot;
-    use crate::group::group;
+    use crate::group::{Uses, group};
 
     const SCOPE: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/";
     const MB: u64 = 1 << 20;
@@ -546,8 +572,7 @@ pub mod tests {
 
     #[test]
     fn a_diagnosis_gets_the_numbers_of_the_screen_and_nothing_else() {
-        let (prompt, ids) = diagnose_prompt(&reading(), &HashMap::new(), &owner(), "en");
-        let machine: Value = serde_json::from_str(&prompt[prompt.find('{').unwrap()..]).unwrap();
+        let (machine, ids) = diagnosed(&reading());
         let programs = machine["heaviest_programs"].as_array().unwrap();
         let of = |id: &str, field: &str| programs[ids.iter().position(|known| known == id).unwrap()][field].clone();
         let editor = "desktop:com.example.Editor";
@@ -557,31 +582,24 @@ pub mod tests {
         assert_eq!(of("program:agent", "unused_for"), "5h");
         assert_eq!(machine["time_waiting_for_disk_percent"], 61.5);
 
-        // A folder, a port or who opened a program stays here, so a new field has to be a decision.
-        let fields = |value: &Value| {
-            let mut fields: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
-            fields.sort();
-            fields
-        };
-        for program in programs {
-            assert_eq!(
-                fields(program),
-                [
-                    "cpu_percent",
-                    "heaviest_part",
-                    "id",
-                    "in_swap",
-                    "memory",
-                    "memory_percent",
-                    "name",
-                    "processes",
-                    "running_for",
-                    "unused_for"
-                ]
-            );
-        }
+        // A folder, a port, an address or who opened a program stays here, so a new field has to be a decision.
         assert_eq!(
-            fields(&machine),
+            fields(programs),
+            [
+                "cpu_percent",
+                "heaviest_part",
+                "id",
+                "in_swap",
+                "memory",
+                "memory_percent",
+                "name",
+                "processes",
+                "running_for",
+                "unused_for"
+            ]
+        );
+        assert_eq!(
+            fields(&[machine]),
             [
                 "cpu_percent",
                 "heaviest_programs",
@@ -593,6 +611,57 @@ pub mod tests {
                 "time_waiting_for_disk_percent",
                 "time_waiting_for_memory_percent"
             ]
+        );
+    }
+
+    /// What the prompt says about the machine, and the program behind each number.
+    fn diagnosed(reading: &Reading) -> (Value, Vec<String>) {
+        let (prompt, ids) = diagnose_prompt(reading, &HashMap::new(), &owner(), "en");
+        (serde_json::from_str(&prompt[prompt.find('{').unwrap()..]).unwrap(), ids)
+    }
+    /// All that is said about any of them.
+    fn fields(all: &[Value]) -> Vec<String> {
+        let fields = all.iter().flat_map(|one| one.as_object().unwrap()).map(|(field, value)| {
+            assert!(!value.is_null(), "{field}: what is not there only makes the question longer");
+            field.clone()
+        });
+        fields.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    }
+
+    #[test]
+    fn a_diagnosis_knows_who_uses_the_network_the_disk_and_the_graphics_card() {
+        let mut reading = reading();
+        let s = &mut reading.snapshot;
+        let mb = |n: f64| n * MB as f64;
+        (s.net, s.disk, s.gpu, s.gpu_mem) = (mb(3.0), mb(120.0), Some(47.4), Some((1 << 30, 6 << 30)));
+        // It weighs nothing in memory and CPU, and all of these weigh more there.
+        let heavier = (0..20).map(|i| App { id: format!("program:big{i}"), mem: 500 * MB, ..Default::default() });
+        reading.apps.extend(heavier);
+        assert!(!diagnosed(&reading).1.contains(&"program:tiny".into()));
+        let tiny = reading.apps.iter_mut().find(|app| app.id == "program:tiny").unwrap();
+        tiny.uses = Uses { net: mb(2.6), disk: mb(110.0), gpu: 41.2, gpu_mem: 980 * MB };
+
+        let (machine, ids) = diagnosed(&reading);
+        let programs = machine["heaviest_programs"].as_array().unwrap();
+        let tiny = &programs[ids.iter().position(|id| id == "program:tiny").expect("it explains what is busy")];
+        assert_eq!((&tiny["network"], &tiny["disk"]), (&json!("2.6 MB/s"), &json!("110 MB/s")));
+        assert_eq!((&tiny["gpu_percent"], &tiny["gpu_memory"]), (&json!(41.0), &json!("980 MB")));
+        assert_eq!((&machine["network"], &machine["disk"]), (&json!("3.0 MB/s"), &json!("120 MB/s")));
+        assert_eq!((&machine["gpu_percent"], &machine["gpu_memory_used"]), (&json!(47.0), &json!("1.0 GB")));
+        assert_eq!(machine["gpu_memory_total"], json!("6.0 GB"));
+
+        let new = |busy: &[Value], quiet: &[Value]| {
+            let quiet = fields(quiet);
+            fields(busy).into_iter().filter(|field| !quiet.contains(field)).collect::<Vec<_>>()
+        };
+        let (quiet, _) = diagnosed(&super::tests::reading());
+        assert_eq!(
+            new(programs, quiet["heaviest_programs"].as_array().unwrap()),
+            ["disk", "gpu_memory", "gpu_percent", "network"]
+        );
+        assert_eq!(
+            new(std::slice::from_ref(&machine), &[quiet]),
+            ["disk", "gpu_memory_total", "gpu_memory_used", "gpu_percent", "network"]
         );
     }
 

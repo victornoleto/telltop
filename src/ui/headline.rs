@@ -1,7 +1,6 @@
 //! One sentence on how the machine is doing, from numbers alone.
 
-use super::format::speed;
-use super::{Reading, fit, size};
+use super::{Reading, fit, size, speed};
 use crate::collect::Snapshot;
 use crate::group::{App, BUSY_DISK, BUSY_GPU, BUSY_NET, Kind};
 use crate::text::{Text, fill};
