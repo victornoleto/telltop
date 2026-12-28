@@ -1,6 +1,7 @@
 //! Models reached with an API key.
 
 use super::{Request, SYSTEM, one_line, parse_json};
+use crate::text::fill;
 use anthropic::types::messages::{
     EffortLevel, JsonOutputFormat, MessageCreateParams, MessageParam, OutputConfig, StopReason,
 };
@@ -29,6 +30,7 @@ pub fn anthropic(
     if let Some(url) = base_url {
         builder = builder.base_url(url);
     }
+    let text = request.text();
     block_on(async {
         let client = builder.timeout(timeout).max_retries(1).build().map_err(|e| one_line(&e.to_string()))?;
         let output = OutputConfig::new().effort(EffortLevel::Low).format(JsonOutputFormat::new(request.schema.clone()));
@@ -36,15 +38,15 @@ pub fn anthropic(
             .system(SYSTEM)
             .output_config(output);
         let message = client.messages().create(params).await.map_err(|error| match error {
-            CallError::Timeout(_) => "the Claude API took too long to answer".into(),
-            CallError::Connection(_) => "could not connect to the Claude API".into(),
+            CallError::Timeout(_) => fill(text.too_slow, &["Claude API"]),
+            CallError::Connection(_) => fill(text.no_connection, &["Claude API"]),
             other => one_line(&hide(&other.to_string(), key)),
         })?;
         match message.stop_reason {
-            Some(StopReason::EndTurn) => parse_json(&message.text()),
-            Some(StopReason::Refusal) => Err("the model declined to answer".into()),
-            Some(StopReason::MaxTokens) => Err("the answer was cut off".into()),
-            _ => Err(super::UNREADABLE.into()),
+            Some(StopReason::EndTurn) => parse_json(&message.text()).ok_or_else(|| text.unreadable.into()),
+            Some(StopReason::Refusal) => Err(text.declined.into()),
+            Some(StopReason::MaxTokens) => Err(text.cut_off.into()),
+            _ => Err(text.unreadable.into()),
         }
     })
 }
@@ -60,6 +62,7 @@ pub fn openai_compatible(
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let body = |prompt: &str| json!({"model": model, "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]});
     let Request { prompt, schema, .. } = request;
+    let text = request.text();
     block_on(async {
         let client = reqwest::Client::builder().timeout(timeout).build().map_err(|e| one_line(&e.to_string()))?;
         let post = async |body: Value| {
@@ -68,8 +71,8 @@ pub fn openai_compatible(
                 post = post.bearer_auth(key);
             }
             let response = post.send().await.map_err(|error| match error {
-                e if e.is_timeout() => "the AI server took too long to answer".to_string(),
-                e if e.is_connect() => format!("could not connect to {base_url}"),
+                e if e.is_timeout() => fill(text.too_slow, &[base_url]),
+                e if e.is_connect() => fill(text.no_connection, &[base_url]),
                 e => one_line(&hide(&e.without_url().to_string(), key)),
             })?;
             let status = response.status().as_u16();
@@ -86,10 +89,11 @@ pub fn openai_compatible(
                 post(body(&format!("{prompt}\n\nAnswer only with JSON that follows this schema:\n{schema}"))).await?;
         }
         if status != 200 {
-            let why = answer["error"]["message"].as_str().or(answer["error"].as_str()).unwrap_or("no details");
-            return Err(one_line(&format!("error {status}: {}", hide(why, key))));
+            let why = answer["error"]["message"].as_str().or(answer["error"].as_str()).unwrap_or("…");
+            return Err(one_line(&fill(text.error_status, &[&status.to_string(), &hide(why, key)])));
         }
         parse_json(answer["choices"][0]["message"]["content"].as_str().unwrap_or_default())
+            .ok_or_else(|| text.unreadable.into())
     })
 }
 

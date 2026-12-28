@@ -5,24 +5,25 @@ mod config;
 mod group;
 mod names;
 mod setup;
+mod text;
 mod ui;
 
 use actions::Me;
 use ai::{Cache, Diagnosis, Explainer, Owner, Request, Subject};
-use config::{Config, Provider};
+use config::Config;
 use names::{Label, LocalNames};
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseEventKind};
 use ratatui::crossterm::execute;
-use setup::Choice;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Write as _, stdin, stdout};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use text::{Text, fill, system_language};
 use ui::{Action, Reading, Theme, Ui};
 
 const HELP: &str = "\
@@ -39,7 +40,8 @@ Usage: telltop [option]
 enum Msg {
     Input(Event),
     Reading(Arc<Reading>),
-    Labels(HashMap<String, Label>),
+    /// True when they replace what the screen has, instead of adding to it.
+    Labels(HashMap<String, Label>, bool),
     Notice(String),
     Diagnosis(u64, Result<Diagnosis, String>),
 }
@@ -47,11 +49,18 @@ enum Msg {
 /// Work for the names thread.
 enum Task {
     Look(Arc<Reading>),
-    Answer(Vec<Subject>, Result<HashMap<String, Label>, String>),
+    /// With the number of the settings it was asked under.
+    Answer(u64, Vec<Subject>, Result<HashMap<String, Label>, String>),
+}
+
+/// Work for the thread that reads the machine.
+enum Look {
+    Soon,
+    Every(Duration),
 }
 
 /// The configuration, and what follows from it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Setup {
     config: Config,
     language: String,
@@ -59,12 +68,19 @@ struct Setup {
 }
 
 impl Setup {
+    fn new(config: Config) -> Self {
+        Self { language: config.language(), config, cache_dir: user_dir("XDG_CACHE_HOME", ".cache") }
+    }
     fn ask(&self, prompt: &str, schema: &serde_json::Value) -> Result<serde_json::Value, String> {
         // Its own folder, away from any project.
-        ai::ask(&self.config.ai, &self.cache_dir.join("ai"), &Request { prompt, schema, language: &self.language })
+        ai::ask(
+            &self.config.connection(),
+            &self.cache_dir.join("ai"),
+            &Request { prompt, schema, language: &self.language },
+        )
     }
-    fn ai(&self) -> bool {
-        self.config.ai.provider != Provider::Off
+    fn text(&self) -> &'static Text {
+        Text::of(&self.language)
     }
     fn explainer(&self) -> Explainer {
         Explainer::new(Cache::open(self.cache_dir.join("apps.json"), &self.language))
@@ -92,15 +108,13 @@ fn main() -> ExitCode {
     let config = match config::load(&config_file()) {
         Ok(Some(config)) => config,
         Ok(None) if option.is_none() => match first_start() {
-            Ok(Some(config)) => config,
-            Ok(None) => return ExitCode::SUCCESS,
+            Ok(config) => config,
             Err(error) => return fail(&error),
         },
         Ok(None) => Config::default(),
         Err(error) => return fail(&error),
     };
-    let language = if config.language.is_empty() { system_language() } else { config.language.clone() };
-    let setup = Setup { config, language, cache_dir: user_dir("XDG_CACHE_HOME", ".cache") };
+    let setup = Setup::new(config);
     match option.as_deref() {
         Some("--once") => once(&setup),
         Some(_) => show_prompt(&setup),
@@ -128,28 +142,13 @@ fn config_file() -> PathBuf {
     user_dir("XDG_CONFIG_HOME", ".config").join("config.toml")
 }
 
-/// Asks once which AI to use. `None` when the user has to finish the file first.
-fn first_start() -> Result<Option<Config>, String> {
-    let installed = |tool: &str| {
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|dir| dir.join(tool).is_file())
-    };
+/// Asks once for the language and the AI.
+fn first_start() -> Result<Config, String> {
     let (mut input, mut output) = (stdin().lock(), stdout());
-    let choice = setup::ask(&mut input, &mut output, installed).map_err(|e| e.to_string())?;
-    let mut language = system_language();
-    if choice != Choice::Provider(Provider::Off) {
-        language = setup::ask_language(&mut input, &mut output, &language).map_err(|e| e.to_string())?;
-    }
-    let file = config_file();
-    let provider = if let Choice::Provider(provider) = choice { provider } else { Provider::Off };
-    config::create(&file, provider, &language)?;
-    if choice == Choice::EditFile {
-        print(&format!(
-            "\nSet provider, base_url, model and api_key_env in this file, then start telltop again:\n  {}\n",
-            file.display()
-        ));
-        return Ok(None);
-    }
-    config::load(&file)
+    let config = setup::ask(&mut input, &mut output, &system_language(), config::installed);
+    let config = config.map_err(|e| e.to_string())?;
+    config::save(&config_file(), &Config::default(), &config)?;
+    Ok(config)
 }
 
 fn screen(setup: Setup) -> ExitCode {
@@ -173,40 +172,61 @@ fn run(terminal: &mut ratatui::DefaultTerminal, setup: Setup) -> std::io::Result
     let (to_names, names_rx) = sync_channel(1);
     let (input, readings, labels, to_self) = (tx.clone(), tx.clone(), tx.clone(), to_names.clone());
     thread::spawn(move || read_input(&input));
-    let (look_now, looks) = channel();
+    let (look, looks) = channel();
     let refresh = setup.config.refresh();
     thread::spawn(move || read_machine(&readings, &looks, refresh));
-    let for_names = setup.clone();
+    // The names thread may be busy for seconds, so it picks up new options by itself instead of being told.
+    let current = Arc::new(Mutex::new(setup.clone()));
+    let for_names = current.clone();
     thread::spawn(move || find_names(&names_rx, &to_self, &labels, &for_names));
 
-    let theme = Theme::detect();
-    let mut ui = Ui::new(Me { pid: std::process::id() as i32, uid: rustix::process::getuid().as_raw() });
-    ui.ai = setup.ai();
+    let mut ui = Ui::new(Me { pid: std::process::id() as i32, uid: rustix::process::getuid().as_raw() }, setup.config);
     loop {
+        // Every time, because the options show a theme before it is saved.
+        let theme = Theme::named(&ui.config.theme);
         terminal.draw(|frame| ui::draw(frame, &mut ui, &theme))?;
         // Take everything that is waiting, so that a burst of input costs one frame.
         let Ok(first) = rx.recv() else { return Ok(()) };
         for msg in std::iter::once(first).chain(rx.try_iter()) {
             let now = Instant::now();
-            match msg {
-                Msg::Input(Event::Key(key)) if key.kind != KeyEventKind::Release => match ui.key(key, now) {
-                    Action::None => {}
-                    Action::Quit => return Ok(()),
-                    Action::Signal { targets, force } => {
-                        ui.signalled(actions::signal(&targets, force), now);
-                        _ = look_now.send(());
-                    }
-                    Action::Diagnose(id) => diagnose(id, &ui, &setup, &tx),
-                },
+            let action = match msg {
+                Msg::Input(Event::Key(key)) if key.kind != KeyEventKind::Release => ui.key(key, now),
                 Msg::Input(Event::Mouse(mouse)) => ui.mouse(mouse, now),
-                Msg::Input(_) => {}
+                Msg::Input(_) => Action::None,
                 Msg::Reading(reading) => {
                     _ = to_names.try_send(Task::Look(reading.clone()));
                     ui.update(reading, now);
+                    Action::None
                 }
-                Msg::Labels(labels) => ui.labels.extend(labels),
-                Msg::Notice(text) => ui.notify(text, now),
-                Msg::Diagnosis(id, answer) => ui.diagnosed(id, answer),
+                Msg::Labels(labels, all) => {
+                    if all {
+                        ui.labels.clear();
+                    }
+                    ui.labels.extend(labels);
+                    Action::None
+                }
+                Msg::Notice(text) => {
+                    ui.notify(text, now);
+                    Action::None
+                }
+                Msg::Diagnosis(id, answer) => {
+                    ui.diagnosed(id, answer);
+                    Action::None
+                }
+            };
+            match action {
+                Action::None => {}
+                Action::Quit => return Ok(()),
+                Action::Signal { targets, force } => {
+                    ui.signalled(actions::signal(&targets, force, ui.text), now);
+                    _ = look.send(Look::Soon);
+                }
+                Action::Diagnose(id) => diagnose(id, &ui, &tx),
+                Action::Save(before) => {
+                    ui.saved(config::save(&config_file(), &before, &ui.config), now);
+                    *current.lock().unwrap() = Setup::new(ui.config.clone());
+                    _ = look.send(Look::Every(ui.config.refresh()));
+                }
             }
         }
     }
@@ -225,7 +245,7 @@ fn read_input(tx: &Sender<Msg>) {
 }
 
 /// Reads every `refresh`, or shortly after a message on `looks`, so that a closed program leaves the list at once.
-fn read_machine(tx: &Sender<Msg>, looks: &Receiver<()>, refresh: Duration) {
+fn read_machine(tx: &Sender<Msg>, looks: &Receiver<Look>, mut refresh: Duration) {
     let mut collector = collect::Collector::new();
     collector.sample();
     // CPU use needs two readings. A short first wait fills the screen sooner.
@@ -233,7 +253,8 @@ fn read_machine(tx: &Sender<Msg>, looks: &Receiver<()>, refresh: Duration) {
     loop {
         match looks.recv_timeout(wait) {
             // Time for the program to end.
-            Ok(()) => thread::sleep(Duration::from_millis(300)),
+            Ok(Look::Soon) => thread::sleep(Duration::from_millis(300)),
+            Ok(Look::Every(time)) => refresh = time,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -251,27 +272,43 @@ fn read(collector: &mut collect::Collector) -> Reading {
 }
 
 /// Local names first, and what the AI says about them as it arrives.
-fn find_names(rx: &Receiver<Task>, to_self: &SyncSender<Task>, tx: &Sender<Msg>, setup: &Setup) {
+fn find_names(rx: &Receiver<Task>, to_self: &SyncSender<Task>, tx: &Sender<Msg>, current: &Mutex<Setup>) {
     let owner = Owner::of_this_machine();
+    let mut setup = current.lock().unwrap().clone();
+    let mut version = 0;
     let mut names = LocalNames::load(&setup.language);
     let mut explainer = setup.explainer();
     let mut sent: HashMap<String, Label> = HashMap::new();
     let mut latest = None;
     while let Ok(task) = rx.recv() {
         let now = Instant::now();
+        let new = current.lock().unwrap().clone();
+        let changed = (&new.language, new.config.connection()) != (&setup.language, setup.config.connection());
+        setup = new;
+        if changed {
+            // Start over: other names, and answers still on their way belong to the old options.
+            version += 1;
+            names = LocalNames::load(&setup.language);
+            explainer = setup.explainer();
+            sent.clear();
+        }
         match task {
             Task::Look(reading) => {
                 names.learn(&reading.apps);
                 latest = Some(reading);
             }
-            Task::Answer(batch, answer) => {
-                if let Some(error) = explainer.answered(&batch, answer, now) {
-                    _ = tx.send(Msg::Notice(format!("AI: {error}")));
+            Task::Answer(asked, batch, answer) if asked == version => {
+                if let Some(error) = explainer.answered(&batch, answer, now, setup.text()) {
+                    _ = tx.send(Msg::Notice(format!("{}: {error}", setup.text().ai)));
                 }
             }
+            Task::Answer(..) => {}
+        }
+        if changed && let Some(reading) = &latest {
+            names.learn(&reading.apps);
         }
         let Some(reading) = &latest else { continue };
-        let subjects = if setup.ai() { ai::subjects(reading, |id| names.image(id), &owner) } else { Vec::new() };
+        let subjects = if setup.config.ai() { ai::subjects(reading, |id| names.image(id), &owner) } else { Vec::new() };
         let mut labels = explainer.labels(reading, &names, &subjects);
         labels.values_mut().for_each(|l| {
             *l = Label { name: ui::clean(&l.name), what: ui::clean(&l.what), on_close: ui::clean(&l.on_close) }
@@ -280,7 +317,7 @@ fn find_names(rx: &Receiver<Task>, to_self: &SyncSender<Task>, tx: &Sender<Msg>,
         labels.retain(|key, label| sent.get(key) != Some(label));
         if !labels.is_empty() {
             sent.extend(labels.clone());
-            if tx.send(Msg::Labels(labels)).is_err() {
+            if tx.send(Msg::Labels(labels, changed)).is_err() {
                 return;
             }
         }
@@ -294,36 +331,29 @@ fn find_names(rx: &Receiver<Task>, to_self: &SyncSender<Task>, tx: &Sender<Msg>,
             let (setup, to_self) = (setup.clone(), to_self.clone());
             thread::spawn(move || {
                 let answer = setup.ask(&ai::explain_prompt(&batch, &setup.language), &ai::explain_schema());
-                let labels = answer.and_then(|answer| ai::read_explanations(&answer, &batch));
-                _ = to_self.send(Task::Answer(batch, labels));
+                let labels = answer.and_then(|answer| {
+                    ai::read_explanations(&answer, &batch).ok_or_else(|| setup.text().unreadable.to_string())
+                });
+                _ = to_self.send(Task::Answer(version, batch, labels));
             });
         }
         if asking > 0 {
-            _ = tx.send(Msg::Notice(format!(
-                "Asking the AI about {asking} {}…",
-                if asking == 1 { "program" } else { "programs" }
-            )));
+            let text = if asking == 1 { setup.text().asking_one } else { setup.text().asking_many };
+            _ = tx.send(Msg::Notice(fill(text, &[&asking.to_string()])));
         }
     }
 }
 
-fn diagnose(id: u64, ui: &Ui, setup: &Setup, tx: &Sender<Msg>) {
+fn diagnose(id: u64, ui: &Ui, tx: &Sender<Msg>) {
+    let setup = Setup::new(ui.config.clone());
     let (prompt, ids) = ai::diagnose_prompt(&ui.reading, &ui.labels, &Owner::of_this_machine(), &setup.language);
-    let (setup, tx) = (setup.clone(), tx.clone());
+    let tx = tx.clone();
     thread::spawn(move || {
-        let answer = setup.ask(&prompt, &ai::diagnose_schema()).and_then(|answer| ai::read_diagnosis(&answer, &ids));
+        let answer = setup
+            .ask(&prompt, &ai::diagnose_schema())
+            .and_then(|answer| ai::read_diagnosis(&answer, &ids).ok_or_else(|| setup.text().unreadable.to_string()));
         _ = tx.send(Msg::Diagnosis(id, answer));
     });
-}
-
-/// `pt_BR.UTF-8` gives `pt-BR`.
-fn system_language() -> String {
-    let set = |key| std::env::var(key).ok().filter(|v| !v.is_empty());
-    let locale = set("LC_ALL").or_else(|| set("LC_MESSAGES")).or_else(|| set("LANG")).unwrap_or_default();
-    match locale.split(['.', '@']).next().unwrap_or("") {
-        "" | "C" | "POSIX" => "en".into(),
-        tag => tag.replace('_', "-"),
-    }
 }
 
 /// One reading with everything already known about it, without asking the AI.
@@ -340,7 +370,7 @@ fn look_once(setup: &Setup) -> (Reading, HashMap<String, Label>, Vec<Subject>) {
     let mut names = names.join().expect("reading menu entries does not panic");
     names.learn(&reading.apps);
     let subjects = ai::subjects(&reading, |id| names.image(id), &Owner::of_this_machine());
-    let known: &[Subject] = if setup.ai() { &subjects } else { &[] };
+    let known: &[Subject] = if setup.config.ai() { &subjects } else { &[] };
     let labels = setup.explainer().labels(&reading, &names, known);
     (reading, labels, subjects)
 }
@@ -349,9 +379,11 @@ fn look_once(setup: &Setup) -> (Reading, HashMap<String, Label>, Vec<Subject>) {
 fn once(setup: &Setup) {
     let (Reading { apps, snapshot }, labels, _) = look_once(setup);
     let mut out = String::new();
-    let (used, total) = (ui::size(snapshot.mem_used), ui::size(snapshot.mem_total));
-    _ = writeln!(out, "CPU {:.1}%, memory {used} of {total}, {} processes\n", snapshot.cpu, snapshot.procs.len());
-    _ = writeln!(out, "{:<28} {:>9} {:>6} {:>5}  WHAT IT IS", "APP", "MEMORY", "CPU", "PROCS");
+    let text = setup.text();
+    let gb = |bytes: u64| format!("{:.1}", bytes as f64 / (1u64 << 30) as f64);
+    let memory = fill(text.memory_of, &[&gb(snapshot.mem_used), &gb(snapshot.mem_total)]);
+    _ = writeln!(out, "CPU {:.1}%  {memory}  {}\n", snapshot.cpu, ui::processes(snapshot.procs.len(), text));
+    _ = writeln!(out, "{:<28} {:>9} {:>6} {:>5}  {}", text.app, text.memory, "CPU", "PID", text.what);
     for app in &apps {
         let label = &labels[&app.id];
         let (name, what) = (ui::fit(&ui::clean(&label.name), 28), ui::clean(&label.what));
@@ -362,7 +394,7 @@ fn once(setup: &Setup) {
 
 fn show_prompt(setup: &Setup) {
     let (reading, labels, subjects) = look_once(setup);
-    let mut out = String::from(if setup.ai() {
+    let mut out = String::from(if setup.config.ai() {
         "# Programs already explained are not sent again.\n"
     } else {
         "# AI is off, so nothing is sent. With a provider configured, it would be this.\n"

@@ -1,6 +1,7 @@
 //! Names and descriptions that are already on the machine, so the list reads well before (or without) any AI.
 
 use crate::group::{App, Kind};
+use crate::text::{Text, fill};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -20,6 +21,9 @@ pub struct LocalNames {
     desktop: HashMap<String, Label>,
     /// By app id. Services and containers are asked for once.
     asked: HashMap<String, Label>,
+    /// The image each container runs, by app id.
+    images: HashMap<String, String>,
+    text: &'static Text,
 }
 
 impl LocalNames {
@@ -37,7 +41,7 @@ impl LocalNames {
                 }
             }
         }
-        Self { desktop, asked: HashMap::new() }
+        Self { desktop, asked: HashMap::new(), images: HashMap::new(), text: Text::of(language) }
     }
 
     /// Looks up services and containers not seen before. Runs `systemctl` and `docker`, so keep it off the screen thread.
@@ -76,11 +80,11 @@ impl LocalNames {
             ]));
             let mut found = parse_containers(&found);
             for id in containers {
-                let label = found.remove(&id).unwrap_or(Label {
-                    name: format!("container {id}"),
-                    what: String::new(),
-                    ..Default::default()
-                });
+                let mut label = Label { name: format!("container {id}"), ..Default::default() };
+                if let Some((name, image)) = found.remove(&id) {
+                    label = Label { name, what: fill(self.text.container_running, &[&image]), ..Default::default() };
+                    self.images.insert(format!("container:{id}"), image);
+                }
                 self.asked.insert(format!("container:{id}"), label);
             }
         }
@@ -88,7 +92,7 @@ impl LocalNames {
 
     /// The image a container runs, by app id.
     pub fn image(&self, id: &str) -> Option<String> {
-        image_of(self.asked.get(id).filter(|_| id.starts_with("container:"))?)
+        self.images.get(id).cloned()
     }
 
     pub fn label(&self, app: &App) -> Label {
@@ -99,8 +103,8 @@ impl LocalNames {
         let label = match app.kind {
             Kind::Kernel => {
                 return Label {
-                    name: "Linux kernel".into(),
-                    what: "The core of the system. It cannot be closed.".into(),
+                    name: self.text.kernel.into(),
+                    what: self.text.kernel_what.into(),
                     ..Default::default()
                 };
             }
@@ -193,23 +197,15 @@ fn parse_units(text: &str) -> HashMap<String, String> {
         .collect()
 }
 
-fn parse_containers(text: &str) -> HashMap<String, Label> {
+/// Name and image by short id.
+fn parse_containers(text: &str) -> HashMap<String, (String, String)> {
     text.lines()
         .filter_map(|line| {
             let mut columns = line.split('\t');
             let (id, name, image) = (columns.next()?, columns.next()?, columns.next()?);
-            Some((
-                id.get(..12)?.to_string(),
-                Label { name: name.into(), what: format!("{RUNNING}{image}"), ..Default::default() },
-            ))
+            Some((id.get(..12)?.to_string(), (name.into(), image.into())))
         })
         .collect()
-}
-
-const RUNNING: &str = "Container running ";
-
-fn image_of(label: &Label) -> Option<String> {
-    label.what.strip_prefix(RUNNING).map(String::from)
 }
 
 #[cfg(test)]
@@ -224,7 +220,7 @@ mod tests {
         for (stem, text) in files {
             index_desktop(&mut desktop, stem, text, language);
         }
-        LocalNames { desktop, asked: HashMap::new() }
+        LocalNames { desktop, asked: HashMap::new(), images: HashMap::new(), text: Text::of(language) }
     }
     const BROWSER: &str = "#!/usr/bin/env xdg-open\n[Desktop Entry]\nName=Web Browser\nComment=Access the Internet\nComment[pt_BR]=Acessar a internet\n\
         Exec=/usr/bin/web-browser-stable %U\n[Desktop Action new-window]\nName=New Window\n";
@@ -285,14 +281,6 @@ mod tests {
         );
         assert_eq!(units, HashMap::from([("redis-server".into(), "Advanced key-value store".into())]));
         let found = parse_containers("4d9a82ddc130ef977e86bd99\tshop-db-1\tpostgres:18-alpine\nbroken line\n");
-        assert_eq!(image_of(&found["4d9a82ddc130"]), Some("postgres:18-alpine".into()));
-        assert_eq!(
-            found["4d9a82ddc130"],
-            Label {
-                name: "shop-db-1".into(),
-                what: "Container running postgres:18-alpine".into(),
-                ..Default::default()
-            }
-        );
+        assert_eq!(found, HashMap::from([("4d9a82ddc130".into(), ("shop-db-1".into(), "postgres:18-alpine".into()))]));
     }
 }

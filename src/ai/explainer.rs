@@ -2,6 +2,7 @@
 
 use super::{Cache, Subject, merge};
 use crate::names::{Label, LocalNames};
+use crate::text::{Text, fill};
 use crate::ui::Reading;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -65,6 +66,7 @@ impl Explainer {
         batch: &[Subject],
         answer: Result<HashMap<String, Label>, String>,
         now: Instant,
+        text: &Text,
     ) -> Option<String> {
         self.waiting = self.waiting.saturating_sub(1);
         match answer {
@@ -75,7 +77,7 @@ impl Explainer {
                     }
                 }
                 self.last_error = None;
-                self.cache.save().err().map(|e| format!("could not save the explanations: {e}"))
+                self.cache.save().err().map(|e| fill(text.cache_failed, &[&e.to_string()]))
             }
             Err(error) => {
                 self.quiet_until = Some(now + RETRY);
@@ -149,10 +151,10 @@ mod tests {
         assert!(e.next(&all, now + STEP).is_empty(), "no more than {PARALLEL} at a time");
         let mut answer = answers(&batches[0]);
         answer.remove("program:p3");
-        assert_eq!(e.answered(&batches[0], Ok(answer), now), None);
+        assert_eq!(e.answered(&batches[0], Ok(answer), now, Text::of("en")), None);
         assert_eq!(e.next(&all, now + STEP).len(), 3, "p3 was asked for already, even without an answer");
         for batch in &batches[1..] {
-            e.answered(batch, Ok(answers(batch)), now);
+            e.answered(batch, Ok(answers(batch)), now, Text::of("en"));
         }
         assert!(e.next(&all, now + STEP).is_empty());
     }
@@ -162,7 +164,7 @@ mod tests {
         let mut e = explainer("settle");
         let now = Instant::now();
         let first = e.next(&[named("a")], now);
-        e.answered(&first, Ok(answers(&first)), now);
+        e.answered(&first, Ok(answers(&first)), now, Text::of("en"));
         let both = [named("a"), named("b")];
         assert!(e.next(&both, now + STEP).is_empty());
         assert!(e.next(&[named("a")], now + STEP * 5).is_empty(), "b ended");
@@ -175,11 +177,15 @@ mod tests {
         let mut e = explainer("failure");
         let now = Instant::now();
         let first = e.next(&[named("a")], now);
-        assert_eq!(e.answered(&first, Err("limit reached".into()), now), Some("limit reached".into()));
+        assert_eq!(e.answered(&first, Err("limit reached".into()), now, Text::of("en")), Some("limit reached".into()));
         assert!(e.next(&[named("a")], now + STEP).is_empty());
         let again = e.next(&[named("a")], now + RETRY);
         assert_eq!(again, [named("a")]);
-        assert_eq!(e.answered(&again, Err("limit reached".into()), now + RETRY), None, "the same news again is noise");
+        assert_eq!(
+            e.answered(&again, Err("limit reached".into()), now + RETRY, Text::of("en")),
+            None,
+            "the same news again is noise"
+        );
     }
 
     #[test]
@@ -190,7 +196,7 @@ mod tests {
         let part = "desktop:com.example.Editor/extension:pub.big-thing";
         assert!(!e.labels(&reading, &names, &all).contains_key(part));
         let batch = e.next(&all, Instant::now());
-        e.answered(&batch, Ok(answers(&batch)), Instant::now());
+        e.answered(&batch, Ok(answers(&batch)), Instant::now(), Text::of("en"));
         let labels = e.labels(&reading, &names, &all);
         assert_eq!((labels["service:mysql"].name.as_str(), labels[part].name.as_str()), ("MYSQL", "PUB.BIG-THING"));
         assert_eq!(labels["program:tiny"].name, "tiny", "not asked, so still local");

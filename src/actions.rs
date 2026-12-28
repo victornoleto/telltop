@@ -1,6 +1,7 @@
 //! Closing programs: what may be closed, and how. Nothing here runs without the user's confirmation.
 
 use crate::group::{App, Kind, Proc};
+use crate::text::{Text, fill};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::collections::HashSet;
@@ -16,10 +17,17 @@ pub struct Target {
 pub enum Verdict {
     /// Signal these first, `all` is what has to be gone in the end.
     Allowed { first: Vec<Target>, all: Vec<Target> },
-    /// Never offered, with the reason.
-    Protected(&'static str),
+    /// Never offered.
+    Protected(Reason),
     /// Needs rights or tools telltop does not use on its own. The user can run these.
     Commands(Vec<String>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    System,
+    Session,
+    RunsTelltop,
 }
 
 /// The user and process running telltop.
@@ -63,14 +71,14 @@ pub fn verdict(app: &App, pid: Option<i32>, procs: &[Proc], name: &str, me: Me) 
         procs.iter().filter(|p| pid.map_or_else(|| app.pids.contains(&p.pid), |pid| p.pid == pid)).collect();
 
     if app.kind == Kind::Kernel || all.iter().any(|p| p.pid == 1) {
-        return Verdict::Protected("It is part of the system.");
+        return Verdict::Protected(Reason::System);
     }
     let mine = ancestors(me.pid, procs);
     if all.iter().any(|p| mine.contains(&p.pid)) {
-        return Verdict::Protected("telltop is running inside it.");
+        return Verdict::Protected(Reason::RunsTelltop);
     }
     if all.iter().any(|p| VITAL.contains(&p.comm.as_str())) {
-        return Verdict::Protected("Your session depends on it.");
+        return Verdict::Protected(Reason::Session);
     }
 
     let both = |tool: &str, what: &str| {
@@ -110,7 +118,7 @@ fn quote(name: &str) -> String {
 }
 
 /// Asks the processes to end, or forces them. Returns how many were reached: those already gone do not count.
-pub fn signal(targets: &[Target], force: bool) -> Result<usize, String> {
+pub fn signal(targets: &[Target], force: bool, text: &Text) -> Result<usize, String> {
     let signal = if force { Signal::KILL } else { Signal::TERM };
     let mut reached = 0;
     let mut refused = None;
@@ -126,8 +134,8 @@ pub fn signal(targets: &[Target], force: bool) -> Result<usize, String> {
         match pidfd_send_signal(&fd, signal) {
             Ok(()) => reached += 1,
             Err(Errno::SRCH) => {}
-            Err(Errno::PERM) => refused = Some(format!("not allowed to close process {}", target.pid)),
-            Err(error) => refused = Some(format!("process {}: {error}", target.pid)),
+            Err(Errno::PERM) => refused = Some(fill(text.not_allowed, &[&target.pid.to_string()])),
+            Err(error) => refused = Some(format!("{}: {error}", target.pid)),
         }
     }
     refused.map_or(Ok(reached), Err)
@@ -272,17 +280,17 @@ mod tests {
     #[test]
     fn a_normal_process_ends_when_asked() {
         let (mut child, target) = spawn("exec sleep 30");
-        assert_eq!(signal(&[target], false), Ok(1));
+        assert_eq!(signal(&[target], false, Text::of("en")), Ok(1));
         assert_eq!(child.0.wait().unwrap().signal(), Some(15));
     }
 
     #[test]
     fn a_stubborn_process_only_ends_when_forced() {
         let (mut child, target) = spawn("trap '' TERM; while :; do sleep 0.05; done");
-        assert_eq!(signal(&[target], false), Ok(1));
+        assert_eq!(signal(&[target], false, Text::of("en")), Ok(1));
         std::thread::sleep(Duration::from_millis(150));
         assert!(child.0.try_wait().unwrap().is_none(), "survives the polite request");
-        assert_eq!(signal(&[target], true), Ok(1));
+        assert_eq!(signal(&[target], true, Text::of("en")), Ok(1));
         assert_eq!(child.0.wait().unwrap().signal(), Some(9));
     }
 
@@ -290,11 +298,11 @@ mod tests {
     fn a_reused_pid_is_left_alone() {
         let (mut child, target) = spawn("exec sleep 30");
         let earlier = Target { start: target.start - 1, ..target };
-        assert_eq!(signal(&[earlier], true), Ok(0));
+        assert_eq!(signal(&[earlier], true, Text::of("en")), Ok(0));
         assert!(child.0.try_wait().unwrap().is_none(), "the process that has the PID now keeps running");
         child.0.kill().unwrap();
         child.0.wait().unwrap();
-        assert_eq!(signal(&[target], true), Ok(0), "already gone is not an error");
+        assert_eq!(signal(&[target], true, Text::of("en")), Ok(0), "already gone is not an error");
     }
 
     #[test]
@@ -304,6 +312,6 @@ mod tests {
             return;
         }
         let start = procfs::process::Process::new(1).unwrap().stat().unwrap().starttime;
-        assert!(signal(&[Target { pid: 1, start }], false).unwrap_err().contains("not allowed"));
+        assert!(signal(&[Target { pid: 1, start }], false, Text::of("en")).unwrap_err().contains("not allowed"));
     }
 }

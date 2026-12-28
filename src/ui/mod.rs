@@ -2,6 +2,9 @@
 
 mod draw;
 mod format;
+mod menu;
+#[cfg(test)]
+mod pictures;
 mod theme;
 
 pub use draw::draw;
@@ -11,8 +14,10 @@ pub use theme::{Theme, Tone};
 use crate::actions::{Me, Target, Verdict, verdict};
 use crate::ai::{Diagnosis, Suggestion};
 use crate::collect::Snapshot;
+use crate::config::Config;
 use crate::group::{App, Proc};
 use crate::names::Label;
+use crate::text::{Text, fill};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use std::collections::{HashMap, VecDeque};
@@ -44,9 +49,20 @@ pub enum Sort {
 pub enum View {
     List,
     Detail,
-    Help,
+    /// With what Esc goes back to.
+    Help(Box<View>),
+    /// With the picked item.
+    Menu(usize),
+    Options(Choosing),
     Close(Closing),
     Diagnosis(Diagnosing),
+}
+
+/// The options, while they are open. What the user picks shows at once, and Esc brings `before` back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choosing {
+    pub row: usize,
+    before: Box<Config>,
 }
 
 /// The dialog that closes a program or a single process.
@@ -98,6 +114,8 @@ pub enum Action {
     },
     /// Ask the AI, and give the answer to `diagnosed` with this number.
     Diagnose(u64),
+    /// The options changed from this to what `config` has. Give the result to `saved`.
+    Save(Box<Config>),
 }
 
 #[derive(Default)]
@@ -153,6 +171,8 @@ pub struct Ui {
     pub scroll: usize,
     /// Where the rows were last drawn, to match mouse clicks.
     pub list_area: Rect,
+    /// Where the items of the menu or the options were last drawn.
+    spots: Vec<Rect>,
     pub detail_scroll: usize,
     held_until: Option<Instant>,
     /// True once the user picked a row.
@@ -162,14 +182,15 @@ pub struct Ui {
     /// Short news for the user, and when it goes away.
     notice: Option<(String, Instant)>,
     me: Me,
-    /// False when no provider is configured.
-    pub ai: bool,
+    pub config: Config,
+    /// In the language of `config`.
+    pub text: &'static Text,
     /// Numbers the questions, so that a late answer is told apart from the current one.
     questions: u64,
 }
 
 impl Ui {
-    pub fn new(me: Me) -> Self {
+    pub fn new(me: Me, config: Config) -> Self {
         Self {
             reading: Arc::new(Reading { snapshot: Snapshot::default(), apps: Vec::new() }),
             labels: HashMap::new(),
@@ -182,13 +203,15 @@ impl Ui {
             selected: None,
             scroll: 0,
             list_area: Rect::default(),
+            spots: Vec::new(),
             detail_scroll: 0,
             held_until: None,
             moved: false,
             detail_pid: None,
             notice: None,
             me,
-            ai: false,
+            text: Text::of(&config.language()),
+            config,
             questions: 0,
         }
     }
@@ -212,7 +235,7 @@ impl Ui {
         let runs = |t: &&Target| self.reading.snapshot.procs.iter().any(|p| (p.pid, p.start) == (t.pid, t.start));
         let left: Vec<Target> = all.iter().filter(runs).copied().collect();
         if left.is_empty() {
-            let news = format!("Closed {}", closing.name);
+            let news = fill(self.text.closed, &[&closing.name]);
             self.notify(news, now);
             self.leave_closing();
         } else if now - *since >= PATIENCE {
@@ -233,18 +256,13 @@ impl Ui {
         let verdict = verdict(app, pid, &self.reading.snapshot.procs, &label.name, self.me);
         let (name, size, on_close) = match pid {
             None => {
-                let count = app.pids.len();
-                let size = format!(
-                    "{count} {}, {} of memory",
-                    if count == 1 { "process" } else { "processes" },
-                    size(app.mem)
-                );
+                let size = fill(self.text.close_size, &[&processes(app.pids.len(), self.text), &size(app.mem)]);
                 (label.name, size, label.on_close)
             }
             Some(pid) => {
                 let mem = self.reading.snapshot.procs.iter().find(|p| p.pid == pid).map_or(0, |p| p.mem);
-                let size = format!("One process of {}, {} of memory", label.name, size(mem));
-                (format!("process {pid}"), size, String::new())
+                let size = fill(self.text.close_one, &[&label.name, &size(mem)]);
+                (fill(self.text.process, &[&pid.to_string()]), size, String::new())
             }
         };
         let back = Box::new(self.view.clone());
@@ -307,6 +325,7 @@ impl Ui {
             // The program on screen ended. Its neighbour's detail would look like the same page.
             match &mut self.view {
                 View::Detail => self.view = View::List,
+                View::Help(back) if **back == View::Detail => **back = View::List,
                 View::Close(closing) if *closing.back == View::Detail => *closing.back = View::List,
                 _ => {}
             }
@@ -345,11 +364,19 @@ impl Ui {
         if matches!(self.view, View::Diagnosis(_)) {
             return self.diagnosis_key(key, now);
         }
+        if let View::Menu(picked) = self.view {
+            return self.menu_key(key, picked);
+        }
+        if matches!(self.view, View::Options(_)) {
+            return self.options_key(key);
+        }
         let page = self.list_area.height.max(2) as isize - 1;
         match key.code {
             KeyCode::Char('q') => return Action::Quit,
-            KeyCode::Char('?') => self.view = if self.view == View::Help { View::List } else { View::Help },
+            KeyCode::Char('?') | KeyCode::Esc if self.leave_help() => {}
+            KeyCode::Char('?') => self.view = View::Help(Box::new(self.view.clone())),
             KeyCode::Esc if self.view != View::List => self.view = View::List,
+            KeyCode::Esc if self.filter.is_empty() => self.view = View::Menu(0),
             KeyCode::Esc => {
                 self.clear_filter();
                 self.rearrange(now);
@@ -365,8 +392,8 @@ impl Ui {
                 self.view = View::List;
                 self.typing = true;
             }
-            KeyCode::Char('a') if self.view != View::Help => return self.diagnose(),
-            KeyCode::Char('k') if self.view != View::Help => self.ask_to_close(),
+            KeyCode::Char('a') if !matches!(self.view, View::Help(_)) => return self.diagnose(),
+            KeyCode::Char('k') if !matches!(self.view, View::Help(_)) => self.ask_to_close(),
             KeyCode::Char('m') => self.sort_by(Sort::Memory, now),
             KeyCode::Char('c') => self.sort_by(Sort::Cpu, now),
             _ => {}
@@ -374,16 +401,94 @@ impl Ui {
         Action::None
     }
 
-    pub fn mouse(&mut self, mouse: MouseEvent, now: Instant) {
+    fn leave_help(&mut self) -> bool {
+        let View::Help(back) = &mut self.view else { return false };
+        self.view = std::mem::replace(back, View::List);
+        true
+    }
+
+    fn menu_key(&mut self, key: KeyEvent, picked: usize) -> Action {
+        let items = self.text.menu.len();
+        match key.code {
+            KeyCode::Up => self.view = View::Menu((picked + items - 1) % items),
+            KeyCode::Down | KeyCode::Tab => self.view = View::Menu((picked + 1) % items),
+            KeyCode::Enter => return self.menu_item(picked),
+            KeyCode::Char('?') => return self.menu_item(1),
+            KeyCode::Char('q') => return Action::Quit,
+            KeyCode::Esc => self.view = View::List,
+            _ => {}
+        }
+        Action::None
+    }
+
+    fn menu_item(&mut self, item: usize) -> Action {
+        match item {
+            0 => self.open_options(menu::THEME),
+            1 => self.view = View::Help(Box::new(View::Menu(1))),
+            _ => return Action::Quit,
+        }
+        Action::None
+    }
+
+    fn open_options(&mut self, row: usize) {
+        self.view = View::Options(Choosing { row, before: Box::new(self.config.clone()) });
+    }
+
+    fn options_key(&mut self, key: KeyEvent) -> Action {
+        let View::Options(choosing) = &mut self.view else { return Action::None };
+        let options = self.text.option_names.len();
+        match key.code {
+            KeyCode::Up => choosing.row = (choosing.row + options - 1) % options,
+            KeyCode::Down | KeyCode::Tab => choosing.row = (choosing.row + 1) % options,
+            KeyCode::Left => self.turn(-1),
+            KeyCode::Right => self.turn(1),
+            KeyCode::Enter => {
+                let before = choosing.before.clone();
+                self.view = View::List;
+                if *before != self.config {
+                    return Action::Save(before);
+                }
+            }
+            KeyCode::Esc => {
+                self.config = *choosing.before.clone();
+                self.text = Text::of(&self.config.language());
+                self.view = View::Menu(0);
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
+    /// Changes the picked option.
+    fn turn(&mut self, by: isize) {
+        let View::Options(choosing) = &self.view else { return };
+        menu::turn(&mut self.config, &choosing.before, choosing.row, by);
+        self.text = Text::of(&self.config.language());
+    }
+
+    /// The main loop wrote the options that `Action::Save` asked for. They are in use even when that failed.
+    pub fn saved(&mut self, result: Result<(), String>, now: Instant) {
+        let news = match result {
+            Ok(()) => self.text.saved.into(),
+            Err(error) => fill(self.text.not_saved, &[&error]),
+        };
+        self.notify(news, now);
+    }
+
+    pub fn mouse(&mut self, mouse: MouseEvent, now: Instant) -> Action {
+        let click = mouse.kind == MouseEventKind::Down(MouseButton::Left);
+        if click && matches!(self.view, View::Menu(_) | View::Options(_)) {
+            return self.click(mouse.column, mouse.row);
+        }
         match mouse.kind {
             MouseEventKind::ScrollUp => self.step(-3, now),
             MouseEventKind::ScrollDown => self.step(3, now),
             MouseEventKind::Down(MouseButton::Left) if self.view == View::List => {
                 if !self.list_area.contains((mouse.column, mouse.row).into()) {
-                    return;
+                    return Action::None;
                 }
                 let at = self.scroll + (mouse.row - self.list_area.y) as usize;
-                let Some(id) = self.rows.get(at).cloned() else { return };
+                let Some(id) = self.rows.get(at).cloned() else { return Action::None };
                 if self.selected.as_ref() == Some(&id) && self.moved {
                     self.open();
                 } else {
@@ -392,6 +497,25 @@ impl Ui {
             }
             _ => {}
         }
+        Action::None
+    }
+
+    /// On the menu or the options.
+    fn click(&mut self, column: u16, row: u16) -> Action {
+        let Some(at) = self.spots.iter().position(|spot| spot.contains((column, row).into())) else {
+            return Action::None;
+        };
+        if matches!(self.view, View::Menu(_)) {
+            return self.menu_item(at);
+        }
+        let left = self.spots[at].x + menu::VALUE_AT;
+        if let View::Options(choosing) = &mut self.view {
+            choosing.row = at;
+        }
+        if column >= left {
+            self.turn(if column < left + 2 { -1 } else { 1 });
+        }
+        Action::None
     }
 
     fn open(&mut self) {
@@ -413,7 +537,7 @@ impl Ui {
         match self.view {
             View::List => {}
             View::Detail => return self.step_process(by),
-            View::Help | View::Close(_) | View::Diagnosis(_) => return,
+            View::Help(_) | View::Menu(_) | View::Options(_) | View::Close(_) | View::Diagnosis(_) => return,
         }
         let Some(last) = self.rows.len().checked_sub(1) else { return };
         let at = self.selected.as_ref().and_then(|id| self.rows.iter().position(|row| row == id)).unwrap_or(0);
@@ -454,9 +578,9 @@ impl Ui {
             return Action::None;
         }
         self.questions += 1;
-        let answer = if self.ai { Answer::Waiting } else { Answer::Off };
+        let answer = if self.config.ai() { Answer::Waiting } else { Answer::Off };
         self.view = View::Diagnosis(Diagnosing { id: self.questions, answer, picked: 0 });
-        if self.ai { Action::Diagnose(self.questions) } else { Action::None }
+        if self.config.ai() { Action::Diagnose(self.questions) } else { Action::None }
     }
 
     pub fn diagnosed(&mut self, id: u64, answer: Result<Diagnosis, String>) {
@@ -474,6 +598,7 @@ impl Ui {
         match key.code {
             KeyCode::Up => diagnosing.picked = diagnosing.picked.saturating_sub(1),
             KeyCode::Down => diagnosing.picked = (diagnosing.picked + 1).min(tips.len().saturating_sub(1)),
+            KeyCode::Enter if diagnosing.answer == Answer::Off => self.open_options(menu::PROVIDER),
             KeyCode::Enter | KeyCode::Char('k') => {
                 let Some(id) = tips.get(diagnosing.picked).map(|tip| tip.app_id.clone()) else { return Action::None };
                 if self.app(&id).is_none() {
@@ -524,10 +649,15 @@ impl Ui {
     }
 }
 
+pub fn processes(count: usize, text: &Text) -> String {
+    if count == 1 { text.one_process.into() } else { fill(text.processes, &[&count.to_string()]) }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
     use crate::ai::Advice;
+    use crate::config::Provider;
     use crate::group::{Kind, Part};
     use ratatui::style::Color;
     use ratatui::{Terminal, backend::TestBackend};
@@ -535,6 +665,10 @@ pub mod tests {
     pub const GB: u64 = 1 << 30;
     const ME: Me = Me { pid: 99999, uid: 1000 };
 
+    /// Without it, the tests would follow the language of the machine.
+    pub fn english() -> Config {
+        Config { language: "en".into(), ..Default::default() }
+    }
     pub fn app(id: &str, mem_mb: u64, cpu: f64) -> App {
         let kind = if id.starts_with("desktop:") { Kind::Desktop } else { Kind::Program };
         App { id: id.into(), kind, pids: vec![1], roots: vec![1], cpu, mem: mem_mb << 20, parts: vec![] }
@@ -560,7 +694,7 @@ pub mod tests {
         terminal.backend().to_string()
     }
     fn started(apps: Vec<App>) -> (Ui, Instant) {
-        let mut ui = Ui::new(ME);
+        let mut ui = Ui::new(ME, english());
         let now = Instant::now();
         ui.update(reading(apps), now);
         (ui, now)
@@ -642,6 +776,8 @@ pub mod tests {
         press(&mut ui, KeyCode::Esc, now);
         assert_eq!(ui.view, View::List);
         assert_eq!(press(&mut ui, KeyCode::Esc, now), Action::None, "Esc on the list does not quit by accident");
+        assert_eq!(ui.view, View::Menu(0));
+        press(&mut ui, KeyCode::Esc, now);
         assert_eq!(press(&mut ui, KeyCode::Char('q'), now), Action::Quit);
         assert_eq!(ui.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL), now), Action::Quit);
     }
@@ -702,7 +838,8 @@ pub mod tests {
     #[test]
     fn any_terminal_size_draws_without_panicking() {
         let (mut ui, now) = started((0..40).map(|i| app(&format!("program:p{i}"), 1000 - i, 0.0)).collect());
-        for view in [View::List, View::Detail, View::Help] {
+        let options = View::Options(Choosing { row: 0, before: Box::new(english()) });
+        for view in [View::List, View::Detail, View::Help(Box::new(View::List)), View::Menu(0), options] {
             ui.view = view;
             for (w, h) in [(1, 1), (10, 3), (59, 40), (60, 16), (80, 24), (120, 40), (150, 40), (200, 50), (400, 100)] {
                 let text = screen(&mut ui, w, h);
@@ -748,7 +885,7 @@ pub mod tests {
 
     #[test]
     fn closing_needs_a_yes_and_reports_the_end() {
-        let mut ui = Ui::new(ME);
+        let mut ui = Ui::new(ME, english());
         let now = Instant::now();
         let all = [proc(10, 1, 60), proc(11, 10, 40)];
         ui.update(with_procs(&all), now);
@@ -779,7 +916,7 @@ pub mod tests {
 
     #[test]
     fn force_is_offered_only_after_waiting_and_only_for_what_is_left() {
-        let mut ui = Ui::new(ME);
+        let mut ui = Ui::new(ME, english());
         let now = Instant::now();
         let all = [proc(10, 1, 60), proc(11, 10, 40)];
         ui.update(with_procs(&all), now);
@@ -797,7 +934,7 @@ pub mod tests {
 
     #[test]
     fn a_refused_signal_is_explained() {
-        let mut ui = Ui::new(ME);
+        let mut ui = Ui::new(ME, english());
         let now = Instant::now();
         ui.update(with_procs(&[proc(10, 1, 60)]), now);
         press(&mut ui, KeyCode::Char('k'), now);
@@ -810,7 +947,7 @@ pub mod tests {
 
     #[test]
     fn protected_programs_and_services_never_send_a_signal() {
-        let mut ui = Ui::new(Me { pid: 10, uid: 1000 });
+        let mut ui = Ui::new(Me { pid: 10, uid: 1000 }, english());
         let now = Instant::now();
         ui.update(with_procs(&[proc(10, 1, 60)]), now);
         press(&mut ui, KeyCode::Char('k'), now);
@@ -826,7 +963,7 @@ pub mod tests {
 
     #[test]
     fn a_single_process_can_be_picked_and_closed_in_the_detail() {
-        let mut ui = Ui::new(ME);
+        let mut ui = Ui::new(ME, english());
         let now = Instant::now();
         let all = [proc(10, 1, 40), proc(11, 10, 60), proc(12, 10, 50)];
         ui.update(with_procs(&all), now);
@@ -853,7 +990,7 @@ pub mod tests {
     }
     fn diagnosed(apps: Vec<App>, tips: Vec<Suggestion>) -> (Ui, Instant) {
         let (mut ui, now) = started(apps);
-        ui.ai = true;
+        ui.config.ai.provider = Provider::ClaudeCli;
         let Action::Diagnose(id) = press(&mut ui, KeyCode::Char('a'), now) else { panic!("no question") };
         ui.diagnosed(id, Ok(Diagnosis { summary: "All is well.".into(), suggestions: tips }));
         (ui, now)
@@ -894,7 +1031,7 @@ pub mod tests {
     #[test]
     fn an_answer_that_arrives_after_leaving_is_dropped() {
         let (mut ui, now) = started(vec![app("program:a", 300, 0.0)]);
-        ui.ai = true;
+        ui.config.ai.provider = Provider::ClaudeCli;
         let Action::Diagnose(first) = press(&mut ui, KeyCode::Char('a'), now) else { panic!() };
         assert_eq!(press(&mut ui, KeyCode::Char('a'), now), Action::None, "one question at a time");
         press(&mut ui, KeyCode::Esc, now);
@@ -913,7 +1050,9 @@ pub mod tests {
         let (mut ui, now) = started(vec![app("program:a", 300, 0.0)]);
         assert_eq!(press(&mut ui, KeyCode::Char('a'), now), Action::None);
         let text = screen(&mut ui, 80, 24);
-        assert!(text.contains("AI is off") && text.contains("config.toml"), "{text}");
+        assert!(text.contains("AI is off") && text.contains("Enter options"), "{text}");
+        press(&mut ui, KeyCode::Enter, now);
+        assert!(matches!(&ui.view, View::Options(choosing) if choosing.row == menu::PROVIDER));
     }
 
     #[test]
@@ -957,7 +1096,8 @@ pub mod tests {
         for width in [60, 80, 120] {
             let text = screen(&mut ui, width, 24);
             let last = text.trim_end().lines().last().unwrap().to_string();
-            for key in ["Enter details", "a diagnose", "k close", "? help"] {
+            let help = if width >= 80 { "? help" } else { "Esc menu" };
+            for key in ["Enter details", "a diagnose", "k close", "Esc menu", help] {
                 assert!(last.contains(key), "{key} at {width}: {last}");
             }
         }
@@ -1031,7 +1171,7 @@ pub mod tests {
             Snapshot { mem_total: 100, mem_used: 100, cpu: 100.0, cores: vec![0.0; 16], ..Default::default() };
         full.disks = vec![crate::collect::Disk { mount: "/".into(), total: 100, used: 100 }];
         ui.update(Arc::new(Reading { snapshot: full, apps: vec![] }), now);
-        let theme = Theme::dark();
+        let theme = Theme::exact("telltop");
         let newest_column = Rect::new(30, 1, 1, 8);
         assert_eq!(colours(&mut ui, &theme, newest_column, is_dots).len(), 4, "CPU graph");
         let first_disk = Rect::new(107, 1, 30, 1);
@@ -1072,5 +1212,193 @@ pub mod tests {
         ui.update(reading(vec![app("program:a", 10, 3.0)]), now);
         assert_eq!(ui.history.apps.keys().collect::<Vec<_>>(), ["program:a"]);
         assert_eq!(ui.history.apps["program:a"], [1.0, 3.0]);
+    }
+
+    fn picked(ui: &Ui) -> usize {
+        if let View::Options(choosing) = &ui.view { choosing.row } else { panic!("{:?}", ui.view) }
+    }
+
+    #[test]
+    fn esc_opens_the_menu_and_each_item_leads_somewhere() {
+        let (mut ui, now) = started(vec![app("program:a", 300, 0.0)]);
+        press(&mut ui, KeyCode::Esc, now);
+        assert!(screen(&mut ui, 80, 24).contains("████████╗"), "the logo");
+        press(&mut ui, KeyCode::Enter, now);
+        assert_eq!(picked(&ui), menu::THEME);
+        press(&mut ui, KeyCode::Esc, now);
+        press(&mut ui, KeyCode::Down, now);
+        press(&mut ui, KeyCode::Enter, now);
+        assert!(screen(&mut ui, 80, 24).contains("filter by name"), "help");
+        press(&mut ui, KeyCode::Esc, now);
+        assert_eq!(ui.view, View::Menu(1), "back where it came from");
+        press(&mut ui, KeyCode::Down, now);
+        assert_eq!(press(&mut ui, KeyCode::Enter, now), Action::Quit);
+        press(&mut ui, KeyCode::Down, now);
+        assert_eq!(ui.view, View::Menu(0), "goes around");
+    }
+
+    #[test]
+    fn help_goes_back_to_where_it_was_asked() {
+        let (mut ui, now) = started(vec![app("program:a", 300, 0.0)]);
+        press(&mut ui, KeyCode::Enter, now);
+        for leave in [KeyCode::Esc, KeyCode::Char('?')] {
+            press(&mut ui, KeyCode::Char('?'), now);
+            press(&mut ui, leave, now);
+            assert_eq!(ui.view, View::Detail);
+        }
+    }
+
+    #[test]
+    fn enter_saves_the_options_and_closes_them() {
+        let (mut ui, now) = started(vec![app("program:a", 300, 0.0)]);
+        ui.open_options(menu::THEME);
+        press(&mut ui, KeyCode::Right, now);
+        assert_eq!(ui.config.theme, "dracula", "shows before it is saved");
+        let Action::Save(before) = press(&mut ui, KeyCode::Enter, now) else { panic!("{:?}", ui.view) };
+        assert_eq!((before.theme.as_str(), ui.config.theme.as_str()), ("telltop", "dracula"));
+        assert_eq!(ui.view, View::List);
+        ui.saved(Ok(()), now);
+        assert!(screen(&mut ui, 100, 30).contains("Options saved"));
+
+        ui.open_options(menu::THEME);
+        assert_eq!(press(&mut ui, KeyCode::Enter, now), Action::None, "nothing to write");
+        assert_eq!(ui.view, View::List);
+    }
+
+    #[test]
+    fn esc_brings_the_old_options_back() {
+        let (mut ui, now) = started(vec![app("program:a", 300, 0.0)]);
+        ui.open_options(menu::LANGUAGE);
+        press(&mut ui, KeyCode::Right, now);
+        assert!(screen(&mut ui, 100, 30).contains("Ajustes"), "already in the new language");
+        press(&mut ui, KeyCode::Esc, now);
+        assert_eq!((&ui.config, &ui.view), (&english(), &View::Menu(0)));
+        assert_eq!(ui.text.tag, "en");
+    }
+
+    #[test]
+    fn every_option_goes_around_and_comes_back() {
+        let (mut ui, now) = started(vec![]);
+        ui.config.ai.provider = Provider::ClaudeCli;
+        ui.config.ai.model = Some("claude-haiku-5-5".into());
+        let start = ui.config.clone();
+        for (row, values) in [(menu::THEME, 8), (menu::LANGUAGE, 3), (menu::REFRESH, 6), (menu::MODEL, 4)] {
+            ui.open_options(row);
+            let mut seen = vec![ui.config.clone()];
+            for _ in 1..values {
+                press(&mut ui, KeyCode::Right, now);
+                assert!(!seen.contains(&ui.config), "{row}: {:?} again", ui.config);
+                seen.push(ui.config.clone());
+            }
+            press(&mut ui, KeyCode::Right, now);
+            assert_eq!(ui.config, start, "row {row}");
+            press(&mut ui, KeyCode::Left, now);
+            assert_eq!(Some(&ui.config), seen.last());
+            press(&mut ui, KeyCode::Esc, now);
+        }
+    }
+
+    #[test]
+    fn a_provider_brings_its_own_models_and_the_old_one_keeps_what_it_had() {
+        let (mut ui, now) = started(vec![]);
+        ui.config.ai.provider = Provider::ClaudeCli;
+        ui.config.ai.model = Some("written-by-hand".into());
+        ui.open_options(menu::PROVIDER);
+        press(&mut ui, KeyCode::Right, now);
+        assert_eq!((ui.config.ai.provider, ui.config.ai.model.as_deref()), (Provider::CodexCli, Some("gpt-6-luna")));
+        press(&mut ui, KeyCode::Left, now);
+        assert_eq!(ui.config.ai.model.as_deref(), Some("written-by-hand"));
+        press(&mut ui, KeyCode::Down, now);
+        press(&mut ui, KeyCode::Right, now);
+        assert_eq!(ui.config.ai.model.as_deref(), Some("claude-haiku-5-5"));
+        press(&mut ui, KeyCode::Left, now);
+        assert_eq!(ui.config.ai.model.as_deref(), Some("written-by-hand"), "still a choice");
+    }
+
+    #[test]
+    fn a_server_without_an_address_is_not_offered() {
+        let offered = |config: Config| {
+            let (mut ui, now) = started(vec![]);
+            ui.config = config;
+            ui.open_options(menu::PROVIDER);
+            (0..8).any(|_| {
+                press(&mut ui, KeyCode::Right, now);
+                ui.config.ai.provider == Provider::Custom
+            })
+        };
+        assert!(!offered(english()));
+        let source = crate::config::Source {
+            models: vec!["m".into()],
+            base_url: Some("https://ai.example.org/v1".into()),
+            api_key_env: None,
+        };
+        assert!(offered(Config { providers: HashMap::from([(Provider::Custom, source)]), ..english() }));
+    }
+
+    #[test]
+    fn the_mouse_works_on_the_menu_and_the_options() {
+        let (mut ui, now) = started(vec![app("program:a", 300, 0.0)]);
+        let click = |ui: &mut Ui, column: u16, row: u16| {
+            let kind = MouseEventKind::Down(MouseButton::Left);
+            ui.mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE }, now)
+        };
+        ui.view = View::Menu(2);
+        screen(&mut ui, 100, 30);
+        let item = ui.spots[0];
+        assert_eq!(click(&mut ui, 0, 0), Action::None, "outside");
+        assert_eq!(ui.view, View::Menu(2));
+        click(&mut ui, item.x + 4, item.y + 1);
+        assert_eq!(picked(&ui), menu::THEME);
+
+        screen(&mut ui, 100, 30);
+        let refresh = ui.spots[menu::REFRESH];
+        click(&mut ui, refresh.x + 3, refresh.y);
+        assert_eq!((picked(&ui), ui.config.refresh_ms), (menu::REFRESH, 2000), "the name only picks");
+        click(&mut ui, refresh.x + menu::VALUE_AT, refresh.y);
+        assert_eq!(ui.config.refresh_ms, 1000, "the left arrow goes back");
+        click(&mut ui, refresh.x + menu::VALUE_AT + 3, refresh.y);
+        assert_eq!(ui.config.refresh_ms, 2000);
+
+        ui.view = View::Menu(0);
+        screen(&mut ui, 100, 30);
+        let quit = ui.spots[2];
+        assert_eq!(click(&mut ui, quit.x + 4, quit.y), Action::Quit);
+    }
+
+    /// The smallest screen has room for every word that matters, in every language.
+    #[test]
+    fn nothing_is_cut_in_any_language() {
+        for text in Text::ALL {
+            for row in text.help_rows {
+                assert!(row.chars().count() <= 48, "{}: {row}", text.tag);
+            }
+            let (mut ui, now) = started(vec![app("program:a", 4000, 0.0)]);
+            ui.config.language = text.tag.into();
+            ui.text = text;
+            let list = screen(&mut ui, 60, 16);
+            for key in [text.key_details, text.key_diagnose, text.key_close, text.key_menu] {
+                assert!(list.contains(key), "{}: {key} missing in\n{list}", text.tag);
+            }
+            for title in [text.what, text.weight, text.high] {
+                assert!(list.contains(title), "{}: {title} missing in\n{list}", text.tag);
+            }
+            for row in 0..text.option_names.len() {
+                ui.open_options(row);
+                let options = screen(&mut ui, 60, 16);
+                for wanted in text.option_names.iter().chain(&[text.key_save, text.key_cancel, text.key_change]) {
+                    assert!(options.contains(wanted), "{}: {wanted} missing in\n{options}", text.tag);
+                }
+                press(&mut ui, KeyCode::Esc, now);
+            }
+        }
+    }
+
+    #[test]
+    fn the_menu_can_write_its_words() {
+        for (text, word) in Text::ALL.iter().flat_map(|text| text.menu.map(|word| (text, word))) {
+            for c in word.chars() {
+                assert!(!menu::letter(c)[0].is_empty(), "{}: no letter {c}", text.tag);
+            }
+        }
     }
 }
