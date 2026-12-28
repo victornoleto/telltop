@@ -10,7 +10,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// Command line, executable and cgroup rarely change, so each process is asked again once every this many samples.
+/// Command line, executable, folder and cgroup rarely change, so each process is asked again once every this many samples.
 const FACTS_ROTATION: u64 = 30;
 /// A new process may still call exec or be moved to its own cgroup, so it is asked every time for this many samples.
 const YOUNG: u64 = 3;
@@ -94,6 +94,7 @@ pub struct Collector {
     cores: Vec<(u64, u64)>,
     disk_bytes: (u64, u64),
     temp_file: Option<PathBuf>,
+    home: String,
 }
 
 impl Collector {
@@ -106,6 +107,7 @@ impl Collector {
             cores: Vec::new(),
             disk_bytes: (0, 0),
             temp_file: cpu_temp_file(),
+            home: std::env::var("HOME").unwrap_or_default(),
         }
     }
 
@@ -169,7 +171,11 @@ impl Collector {
             // A process that calls exec keeps its PID and start time but becomes another program.
             if turn || proc.comm != stat.comm || self.sample - known.first_seen < YOUNG {
                 proc.args = read_args(pid);
-                proc.exe = fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.to_string_lossy().into_owned());
+                // The kernel only shows these two for the user's own processes.
+                let link =
+                    |name| Some(fs::read_link(format!("/proc/{pid}/{name}")).ok()?.to_string_lossy().into_owned());
+                proc.exe = link("exe");
+                proc.cwd = link("cwd").map(|folder| short_path(&folder, &self.home));
                 proc.cgroup = read_cgroup(pid);
             }
             proc.comm = stat.comm;
@@ -308,6 +314,14 @@ fn read_args(pid: i32) -> Vec<String> {
     args
 }
 
+/// The home folder as `~`, the way a shell shows it.
+fn short_path(path: &str, home: &str) -> String {
+    match path.strip_prefix(home) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}"),
+        _ => path.into(),
+    }
+}
+
 fn read_cgroup(pid: i32) -> String {
     let text = fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default();
     text.lines().find_map(|line| line.strip_prefix("0::")).unwrap_or("").to_string()
@@ -421,16 +435,25 @@ mod tests {
     }
 
     #[test]
+    fn the_home_folder_is_a_tilde() {
+        assert_eq!(short_path("/home/ana", "/home/ana"), "~");
+        assert_eq!(short_path("/home/ana/work", "/home/ana"), "~/work");
+        assert_eq!(short_path("/home/anabel/work", "/home/ana"), "/home/anabel/work");
+        assert_eq!(short_path("/srv/x", ""), "/srv/x", "no HOME");
+    }
+
+    #[test]
     fn a_child_appears_with_its_facts_and_disappears_when_it_ends() {
         let mut collector = Collector::new();
         collector.sample();
-        let mut child = Command::new("sleep").arg("30").stdin(Stdio::null()).spawn().unwrap();
+        let mut child = Command::new("sleep").arg("30").current_dir("/usr").stdin(Stdio::null()).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(100));
         let snapshot = collector.sample();
         let pid = child.id() as i32;
         let seen = snapshot.procs.iter().find(|p| p.pid == pid).expect("child is listed").clone();
         assert_eq!((seen.comm.as_str(), seen.ppid), ("sleep", std::process::id() as i32));
         assert_eq!(seen.args, ["sleep", "30"]);
+        assert_eq!(seen.cwd.as_deref(), Some("/usr"));
         assert!(seen.mem > 0 && seen.mem < 10 << 20, "a sleep uses little memory: {}", seen.mem);
 
         child.kill().unwrap();

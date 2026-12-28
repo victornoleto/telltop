@@ -4,7 +4,7 @@ use super::format::{clean, fit, graph, hanging, size, speed};
 use super::{Answer, Closing, Diagnosing, Sort, Stage, Theme, Tone, Ui, View, menu, processes};
 use crate::actions::{Reason, Verdict};
 use crate::ai::Advice;
-use crate::group::{App, HIGH_CPU, Kind, Weight};
+use crate::group::{App, HIGH_CPU, Kind, Part, Weight};
 use crate::text::{Text, fill};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
@@ -420,19 +420,23 @@ fn remark(app: &App, ui: &Ui) -> Option<String> {
     main_part(app, ui)
 }
 
-/// `52% vscode-pylance` when one part explains most of the memory.
+/// `52% vscode-pylance`, or `88% in my-project`, when one part explains most of the memory.
 fn main_part(app: &App, ui: &Ui) -> Option<String> {
     let part = app.parts.first().filter(|p| p.key != "main" && app.parts.len() > 1)?;
     let share = 100.0 * part.mem as f64 / app.parts.iter().map(|p| p.mem).sum::<u64>().max(1) as f64;
-    let name = part_name(app, &part.key, ui);
-    (share >= 40.0 && name != ui.label(app).name).then(|| format!("{share:.0}% {name}"))
+    let name = part_name(app, part, ui);
+    let text = if part.folder().is_some() { ui.text.in_folder } else { "{}% {}" };
+    (share >= 40.0 && name != ui.label(app).name).then(|| fill(text, &[&format!("{share:.0}"), &name]))
 }
 
-fn part_name(app: &App, key: &str, ui: &Ui) -> String {
-    if let Some(label) = ui.labels.get(&format!("{}/{key}", app.id)) {
+fn part_name(app: &App, part: &Part, ui: &Ui) -> String {
+    if let Some(label) = ui.labels.get(&format!("{}/{}", app.id, part.key)) {
         return label.name.clone();
     }
-    match key {
+    if let Some(folder) = part.folder() {
+        return clean(folder.rsplit('/').find(|name| !name.is_empty()).unwrap_or("/"));
+    }
+    let name = match part.key.as_str() {
         "main" => ui.text.part_main,
         "window" => ui.text.part_window,
         "extension" => ui.text.part_extension,
@@ -441,8 +445,8 @@ fn part_name(app: &App, key: &str, ui: &Ui) -> String {
         "background" => ui.text.part_background,
         "helper" => ui.text.part_helper,
         other => other.strip_prefix("extension:").map_or(other, |name| name.rsplit('.').next().unwrap_or(name)),
-    }
-    .to_string()
+    };
+    clean(name)
 }
 
 /// Breaks at spaces, so that the number of lines is known before drawing.
@@ -517,7 +521,7 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
         let bar = (width / 5).min(20);
         let name = width.saturating_sub(bar + numbers_width + 4);
         for part in &app.parts {
-            let text = part_name(app, &part.key, ui);
+            let text = part_name(app, part, ui);
             let text = if part.pids.len() > 1 { format!("{text} ({})", part.pids.len()) } else { text };
             let text = fit(&text, name);
             let pad = " ".repeat(name - Span::raw(&text).width() + 2);
@@ -542,7 +546,7 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
         let mut spans = vec![Span::raw(format!("{:>7}  {}  ", p.pid, numbers(p.mem, p.cpu)))];
         let mut used = numbers_width + 11;
         if let Some(part) = app.parts.iter().find(|part| part_width > 0 && part.pids.contains(&p.pid)) {
-            let name = fit(&part_name(app, &part.key, ui), part_width);
+            let name = fit(&part_name(app, part, ui), part_width);
             let pad = part_width - Span::raw(&name).width() + 2;
             spans.push(Span::raw(name + &" ".repeat(pad)));
             used += part_width + 2;

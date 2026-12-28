@@ -823,6 +823,23 @@ pub mod tests {
     }
 
     #[test]
+    fn the_sessions_of_a_program_are_told_apart_by_folder() {
+        let part = |key: &str, pids: Vec<i32>, mb: u64| Part { key: key.into(), pids, cpu: 0.0, mem: mb << 20 };
+        let mut agent = app("program:agent", 1000, 0.0);
+        agent.parts = vec![part("folder:~/work/my\u{202e}site", vec![2, 3], 880), part("folder:~", vec![4], 120)];
+        let (mut ui, now) = started(vec![agent.clone()]);
+        let row = |ui: &mut Ui| screen(ui, 120, 30).lines().find(|l| l.contains("agent")).unwrap().to_string();
+        assert!(row(&mut ui).contains("88% in mysite"), "{}", row(&mut ui));
+        press(&mut ui, KeyCode::Enter, now);
+        let text = screen(&mut ui, 120, 30);
+        assert!(text.contains("mysite (2)") && text.lines().any(|l| l.contains("│ ~  ")), "{text}");
+
+        agent.parts = vec![part("folder:/", vec![2], 880), part("folder:~", vec![4], 120)];
+        ui.update(reading(vec![agent]), now);
+        assert!(screen(&mut ui, 120, 30).lines().any(|l| l.contains("│ /  ")), "the root folder has no name");
+    }
+
+    #[test]
     fn a_program_that_sits_in_swap_says_so() {
         let editor = |swap_mb: u64| {
             let parts = vec![

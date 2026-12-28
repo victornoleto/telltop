@@ -9,7 +9,7 @@ pub use cache::Cache;
 pub use explainer::{BATCH, Explainer};
 
 use crate::config::{Connection, Provider};
-use crate::group::{App, Kind, Proc};
+use crate::group::{App, Kind, Part, Proc};
 use crate::names::Label;
 use crate::text::{Text, fill};
 use crate::ui::{Reading, clean, fit};
@@ -114,10 +114,10 @@ fn worth_explaining(mem: u64, cpu: f64) -> bool {
     mem >= 10 << 20 || cpu >= 0.5
 }
 
-/// Parts with a name of their own. The usual ones (`window`, `network`…) already read well.
-fn worth_explaining_part(key: &str, mem: u64) -> bool {
+/// Parts with a name of their own. The usual ones (`window`, `network`…) already read well, and a folder is the owner's.
+fn worth_explaining_part(part: &Part) -> bool {
     const USUAL: [&str; 7] = ["main", "window", "extension", "graphics", "network", "background", "helper"];
-    mem >= 50 << 20 && !USUAL.contains(&key)
+    part.mem >= 50 << 20 && part.folder().is_none() && !USUAL.contains(&part.key.as_str())
 }
 
 /// Everything in `app` that deserves an explanation, by the key its label will have.
@@ -125,8 +125,7 @@ pub fn keys(app: &App) -> Vec<String> {
     if app.kind == Kind::Kernel || !worth_explaining(app.mem, app.cpu) {
         return Vec::new();
     }
-    let parts =
-        app.parts.iter().filter(|p| worth_explaining_part(&p.key, p.mem)).map(|p| format!("{}/{}", app.id, p.key));
+    let parts = app.parts.iter().filter(|p| worth_explaining_part(p)).map(|p| format!("{}/{}", app.id, p.key));
     std::iter::once(app.id.clone()).chain(parts).collect()
 }
 
@@ -305,7 +304,7 @@ pub fn diagnose_prompt(
             let label = labels.get(&app.id).cloned().unwrap_or_default();
             // A container's name is the owner's own, so its description speaks for it.
             let name = if app.kind == Kind::Container { &label.what } else { &label.name };
-            let heaviest = app.parts.first().filter(|_| app.parts.len() > 1);
+            let heaviest = app.parts.first().filter(|part| app.parts.len() > 1 && part.folder().is_none());
             json!({
                 "id": i.to_string(),
                 "name": redact(name, owner),
@@ -433,11 +432,16 @@ pub mod tests {
                 50,
             ),
             p(35, 1, &["/home/ana/acme-build/buildd"], &format!("{SCOPE}run-3.scope"), 50),
+            p(36, 1, &["/usr/bin/agent"], &format!("{SCOPE}run-4.scope"), 300),
+            p(37, 1, &["/usr/bin/agent"], &format!("{SCOPE}run-5.scope"), 200),
             p(40, 1, &["postgres"], &format!("/system.slice/docker-{}.scope", "ab".repeat(32)), 60),
             p(50, 1, &["/usr/bin/tiny"], &format!("{SCOPE}run-2.scope"), 1),
         ];
         procs[0].comm = "systemd".into();
         procs[2].swap = 700 * MB;
+        for (pid, folder) in [(36, "~/clients/acme"), (37, "/srv/secret-plan")] {
+            procs.iter_mut().find(|p| p.pid == pid).unwrap().cwd = Some(folder.into());
+        }
         let apps = group(&procs, &HashMap::new());
         let snapshot =
             Snapshot { procs, mem_total: 32 << 30, mem_used: 8 << 30, cores: vec![0.0; 8], ..Default::default() };
@@ -510,7 +514,8 @@ pub mod tests {
         )]);
         let (prompt, ids) = diagnose_prompt(&reading, &labels, &owner(), "pt-BR");
         assert_eq!(ids[0], "desktop:com.example.Editor");
-        for private in ["acme", "hunter2", "ana"] {
+        assert_eq!(reading.apps[1].parts.len(), 2, "the sessions of the agent, one for each folder");
+        for private in ["acme", "hunter2", "ana", "secret-plan", "clients"] {
             assert!(!prompt.to_lowercase().contains(private), "{private:?} leaked in\n{prompt}");
         }
         assert!(prompt.contains("1100"), "memory in MB: {prompt}");

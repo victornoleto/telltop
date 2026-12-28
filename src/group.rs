@@ -15,6 +15,8 @@ pub struct Proc {
     pub comm: String,
     pub exe: Option<String>,
     pub args: Vec<String>,
+    /// The folder it works in. Stays on this machine.
+    pub cwd: Option<String>,
     pub cgroup: String,
     /// Share of the whole machine, 0 to 100.
     pub cpu: f64,
@@ -56,6 +58,13 @@ pub struct Part {
     pub pids: Vec<i32>,
     pub cpu: f64,
     pub mem: u64,
+}
+
+impl Part {
+    /// The folder of a session, which stays on this machine.
+    pub fn folder(&self) -> Option<&str> {
+        self.key.strip_prefix("folder:")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -137,7 +146,7 @@ pub fn group(procs: &[Proc], cgroup_mem: &HashMap<String, (u64, u64)>) -> Vec<Ap
                 cpu: members.iter().map(|p| p.cpu).sum(),
                 mem,
                 swap,
-                parts: parts(&members, &roots),
+                parts: parts(kind_of(id), &members, &roots),
                 pids: sorted(members.iter().map(|p| p.pid)),
                 roots: sorted(roots.iter().map(|p| p.pid)),
             }
@@ -390,12 +399,32 @@ fn package_name(path: &str) -> Option<&str> {
     Some(&inside[..end]).filter(|name| !name.starts_with('.'))
 }
 
-fn parts(members: &[&Proc], roots: &[&Proc]) -> Vec<Part> {
+/// The folder that each process works for, when a program runs in more than one: the folder of the root above it.
+fn folders<'a>(members: &[&'a Proc], roots: &[&'a Proc]) -> HashMap<i32, &'a str> {
+    let known: HashMap<i32, &str> = roots.iter().filter_map(|p| Some((p.pid, p.cwd.as_deref()?))).collect();
+    if known.len() < roots.len() || known.values().all(|folder| *folder == known[&roots[0].pid]) {
+        return HashMap::new();
+    }
+    let parents: HashMap<i32, i32> = members.iter().map(|p| (p.pid, p.ppid)).collect();
+    let root = |pid: i32| {
+        // No more steps than there are processes, in case of a parent loop.
+        std::iter::successors(Some(pid), |pid| parents.get(pid).copied())
+            .take(members.len())
+            .find_map(|p| known.get(&p))
+    };
+    members.iter().filter_map(|p| Some((p.pid, *root(p.pid)?))).collect()
+}
+
+fn parts(kind: Kind, members: &[&Proc], roots: &[&Proc]) -> Vec<Part> {
     let root_name = program_name(roots[0]);
+    let folders = if kind == Kind::Program { folders(members, roots) } else { HashMap::new() };
     let mut parts: HashMap<String, Part> = HashMap::new();
     for p in members {
-        let is_root = roots.iter().any(|r| r.pid == p.pid);
-        let key = if is_root { "main".into() } else { part_key(p, roots[0], &root_name) };
+        let key = match folders.get(&p.pid) {
+            Some(folder) => format!("folder:{folder}"),
+            None if roots.iter().any(|r| r.pid == p.pid) => "main".into(),
+            None => part_key(p, roots[0], &root_name),
+        };
         let part = parts.entry(key.clone()).or_insert_with(|| Part { key, pids: Vec::new(), cpu: 0.0, mem: 0 });
         part.pids.push(p.pid);
         part.cpu += p.cpu;
@@ -722,6 +751,43 @@ mod tests {
                 ("extension", 30)
             ]
         );
+    }
+
+    #[test]
+    fn a_program_that_runs_in_several_folders_has_a_part_for_each() {
+        let scope = format!("{APP}run-1.scope");
+        let within = |folder: &str, proc: Proc| Proc { cwd: Some(folder.into()), ..proc };
+        let session = |pid, tty_nr, folder: &str, mb| {
+            within(folder, mem(tty(p(pid, 900, "claude", &["claude"], &scope), tty_nr), mb))
+        };
+        // Started by the first session, and works somewhere else.
+        let helper = within("/", mem(p(210, 200, "node", &["node", "/srv/tool.js"], &scope), 900));
+        let parts = |procs: Vec<Proc>| -> Vec<(String, u64, Vec<i32>)> {
+            let apps = run(procs);
+            app_of(&apps, 200).parts.iter().map(|p| (p.key.clone(), p.mem / MB, p.pids.clone())).collect()
+        };
+        let several = vec![
+            session(200, PTS1, "~/work/site", 200),
+            helper.clone(),
+            session(220, PTS2, "~/work/app", 300),
+            session(230, PTS2, "~/work/app", 50),
+        ];
+        assert_eq!(
+            parts(several),
+            [("folder:~/work/site".into(), 1100, vec![200, 210]), ("folder:~/work/app".into(), 350, vec![220, 230])]
+        );
+
+        let usual = [("tool.js".into(), 900, vec![210]), ("main".into(), 500, vec![200, 220])];
+        let same = vec![session(200, PTS1, "~/work", 200), helper.clone(), session(220, PTS2, "~/work", 300)];
+        assert_eq!(parts(same), usual, "one folder says nothing new");
+        let mut hidden = session(220, PTS2, "", 300);
+        hidden.cwd = None;
+        assert_eq!(parts(vec![session(200, PTS1, "~/work", 200), helper, hidden]), usual, "a session of another user");
+
+        let window =
+            |pid| p(pid, 1000, "gedit", &["/usr/bin/gedit"], &format!("{APP}app-gnome-org.gnome.gedit-{pid}.scope"));
+        let apps = run(vec![within("~/a", window(70)), within("~/b", window(80))]);
+        assert_eq!(app_of(&apps, 70).parts[0].key, "main", "people do not start menu entries in a folder");
     }
 
     #[test]

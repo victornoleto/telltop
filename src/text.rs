@@ -39,6 +39,7 @@ pub struct Text {
     pub kind_desktop: &'static str,
     pub kind_program: &'static str,
     pub in_swap: &'static str,
+    pub in_folder: &'static str,
 
     // The detail.
     pub if_closed: &'static str,
@@ -232,6 +233,7 @@ static EN: Text = Text {
     kind_desktop: "Desktop app",
     kind_program: "Program",
     in_swap: "{}% in swap",
+    in_folder: "{}% in {}",
 
     if_closed: "If you close it",
     inside: "What is inside",
@@ -397,6 +399,7 @@ static PT_BR: Text = Text {
     kind_desktop: "Aplicativo",
     kind_program: "Programa",
     in_swap: "{}% no swap",
+    in_folder: "{}% em {}",
 
     if_closed: "Se você fechar",
     inside: "O que tem dentro",
@@ -562,6 +565,7 @@ static ES: Text = Text {
     kind_desktop: "Aplicación",
     kind_program: "Programa",
     in_swap: "{}% en swap",
+    in_folder: "{}% en {}",
 
     if_closed: "Si lo cierras",
     inside: "Qué hay dentro",
