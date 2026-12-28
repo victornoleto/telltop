@@ -130,7 +130,7 @@ impl LocalNames {
                 return Label {
                     name: self.text.kernel.into(),
                     what: self.text.kernel_what.into(),
-                    ..Default::default()
+                    on_close: self.text.kernel_on_close.into(),
                 };
             }
             Kind::Desktop => self
@@ -323,7 +323,7 @@ mod tests {
             names.asked.insert(id.into(), Label { name: name.into(), what: image.into(), ..Default::default() });
         }
         let label = |id: &str, kind: Kind| names.label(&app(id, kind));
-        let database = "Banco de dados usado por outros programas";
+        let database = "Banco de dados de outros programas";
         for (id, kind, name, what) in [
             ("desktop:org.mozilla.firefox", Kind::Desktop, "Web Fox", "Navegador de internet"),
             ("desktop:x-terminal-emulator", Kind::Desktop, "Terminal", "Janela para digitar comandos"),
@@ -331,12 +331,13 @@ mod tests {
             ("container:a", Kind::Container, "shop-db-1", database),
             ("container:b", Kind::Container, "shop-1", "acme/shop:latest"),
             ("service:mine", Kind::Service, "mine", "My own"),
-            ("kernel", Kind::Kernel, "Kernel do Linux", "O núcleo do sistema. Não pode ser fechado."),
+            ("kernel", Kind::Kernel, "Kernel do Linux", "O núcleo do sistema"),
         ] {
             let label = label(id, kind);
             assert_eq!((label.name.as_str(), label.what.as_str()), (name, what), "{id}");
         }
         assert!(label("container:a", Kind::Container).on_close.starts_with("Os programas"));
+        assert_eq!(label("kernel", Kind::Kernel).on_close, "Não pode ser fechado.");
         assert_eq!(label("user-service:gvfs-daemon", Kind::Service).name, "gvfs-daemon", "no better name");
     }
 
@@ -349,7 +350,7 @@ mod tests {
         }
         assert!(!explains("fr", "program:claude"));
         let label = names(&[], "fr").label(&app("program:claude", Kind::Program));
-        assert_eq!(label.what, "Coding assistant in the terminal", "until the answer comes");
+        assert_eq!(label.what, "Coding assistant", "until the answer comes");
     }
 
     #[test]

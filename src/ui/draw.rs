@@ -368,23 +368,26 @@ fn app_row(app: &App, ui: &Ui, columns: &Columns, theme: &Theme) -> Line<'static
     let gap = " ".repeat(GAP);
 
     let what = if label.what.is_empty() { kind_text(app, ui.text) } else { label.what };
-    let remark = remark(app, ui).filter(|_| columns.what >= 40).unwrap_or_default();
-    let remark_width = if remark.is_empty() { 0 } else { Span::raw(&remark).width() + GAP };
-    let what = fit(&what, columns.what - remark_width.min(columns.what));
-    let pad = |text: &str, width: usize| " ".repeat(width.saturating_sub(Span::raw(text).width()));
+    let width = |text: &str| Span::raw(text).width();
+    // On a narrow list it shows only where the explanation stays whole.
+    let remark = remark(app, ui)
+        .map(|remark| gap.clone() + &remark)
+        .filter(|remark| columns.what >= 40 || width(&what) + width(remark) <= columns.what)
+        .unwrap_or_default();
+    let what_width = columns.what.saturating_sub(width(&remark));
+    let what = fit(&what, what_width);
+    let pad = |text: &str, room: usize| " ".repeat(room.saturating_sub(width(text)));
     let name = fit(&label.name, columns.name);
-    let (name_pad, what_pad) = (pad(&name, columns.name), pad(&what, columns.what - remark_width.min(columns.what)));
+    let (name_pad, what_pad) = (pad(&name, columns.name), pad(&what, what_width));
 
     let mut spans = vec![
         Span::raw(if selected { "▸ " } else { "  " }),
         Span::styled(name, theme.title()),
         Span::raw(name_pad + &gap),
         Span::raw(what),
+        Span::styled(remark, theme.dim()),
+        Span::raw(what_pad),
     ];
-    if !remark.is_empty() {
-        spans.push(Span::styled(format!("{gap}{remark}"), theme.dim()));
-    }
-    spans.push(Span::raw(what_pad));
     spans.push(Span::raw(format!("{gap}{:>MEM$}{gap}", size(app.mem))));
     if let Some(history) = ui.history.apps.get(&app.id).filter(|_| columns.spark > 0) {
         // Full where the weight becomes high.

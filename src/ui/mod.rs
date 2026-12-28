@@ -1010,6 +1010,22 @@ pub mod tests {
     }
 
     #[test]
+    fn a_remark_shows_wherever_there_is_room_for_it() {
+        let mut editor = app("program:ed", 1000, 0.0);
+        editor.swap = 630 << 20;
+        let (mut ui, _) = started(vec![editor]);
+        let mut row = |what: &str| {
+            let label = Label { name: "Nice Ed".into(), what: what.into(), ..Default::default() };
+            ui.labels.insert("program:ed".into(), label);
+            screen(&mut ui, 100, 30).lines().find(|l| l.contains("Nice Ed")).unwrap().to_string()
+        };
+        let short = row("Code editor");
+        assert!(short.contains("Code editor") && short.contains("63% in swap"), "{short}");
+        let long = row("Code editor with a long explanation");
+        assert!(long.contains("Code editor with a long explanation") && !long.contains("swap"), "{long}");
+    }
+
+    #[test]
     fn a_program_that_sits_in_swap_says_so() {
         let editor = |swap_mb: u64| {
             let parts = vec![

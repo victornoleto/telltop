@@ -13,7 +13,8 @@ struct Entry {
     ids: &'static [&'static str],
     /// Empty when the name that the machine has is better.
     name: &'static str,
-    /// What it is, and what happens when it closes. The first fits in 60 characters, the second in 100.
+    /// What it is, in up to 34 characters, the room that the list has when the detail is beside it. Then what happens when
+    /// it closes, in up to 100.
     en: (&'static str, &'static str),
     pt: (&'static str, &'static str),
     es: (&'static str, &'static str),
@@ -91,26 +92,23 @@ const MAIL: Entry = Entry {
 const REMOTE: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Remote access to the screen of another computer", "The remote sessions in progress end."),
-    pt: ("Acesso remoto à tela de outro computador", "As sessões remotas em andamento terminam."),
-    es: ("Acceso remoto a la pantalla de otro equipo", "Las sesiones remotas en curso terminan."),
+    en: ("Remote access to other computers", "The remote sessions in progress end."),
+    pt: ("Acesso remoto a outro computador", "As sessões remotas em andamento terminam."),
+    es: ("Acceso remoto a otro equipo", "Las sesiones remotas en curso terminan."),
 };
 const REMOTE_HERE: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Lets another computer open this screen", "Nobody can connect to this computer until it is back."),
-    pt: (
-        "Permite abrir esta tela em outro computador",
-        "Ninguém consegue se conectar a este computador até ele voltar.",
-    ),
-    es: ("Permite abrir esta pantalla en otro equipo", "Nadie puede conectarse a este equipo hasta que vuelva."),
+    en: ("Remote access to this screen", "Nobody can connect to this computer until it is back."),
+    pt: ("Acesso remoto a esta tela", "Ninguém consegue se conectar a este computador até ele voltar."),
+    es: ("Acceso remoto a esta pantalla", "Nadie puede conectarse a este equipo hasta que vuelva."),
 };
 const SYNC: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Keeps files the same on all your devices", "The files stop syncing until it is back."),
-    pt: ("Mantém os arquivos iguais em todos os seus aparelhos", "Os arquivos deixam de sincronizar até ele voltar."),
-    es: ("Mantiene los archivos iguales en tus dispositivos", "Los archivos dejan de sincronizarse hasta que vuelva."),
+    en: ("Syncs your files", "The files stop syncing until it is back."),
+    pt: ("Sincroniza os seus arquivos", "Os arquivos deixam de sincronizar até ele voltar."),
+    es: ("Sincroniza tus archivos", "Los archivos dejan de sincronizarse hasta que vuelva."),
 };
 const TORRENT: Entry = Entry {
     ids: &[],
@@ -123,8 +121,8 @@ const OFFICE: Entry = Entry {
     ids: &[],
     name: "",
     en: ("Documents, spreadsheets and slides", "What was not saved may be lost."),
-    pt: ("Documentos, planilhas e apresentações", "O que não foi salvo pode se perder."),
-    es: ("Documentos, hojas de cálculo y presentaciones", "Se puede perder lo que no esté guardado."),
+    pt: ("Textos, planilhas e apresentações", "O que não foi salvo pode se perder."),
+    es: ("Documentos y hojas de cálculo", "Se puede perder lo que no esté guardado."),
 };
 const PLAYER: Entry = Entry {
     ids: &[],
@@ -136,9 +134,9 @@ const PLAYER: Entry = Entry {
 const CREATIVE: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Editor of images, sound, video or 3D", "Work that was not saved is lost."),
-    pt: ("Editor de imagem, som, vídeo ou 3D", "O trabalho que não foi salvo se perde."),
-    es: ("Editor de imagen, sonido, video o 3D", "Se pierde el trabajo que no esté guardado."),
+    en: ("Editor of images, sound and video", "Work that was not saved is lost."),
+    pt: ("Editor de imagem, som ou vídeo", "O trabalho que não foi salvo se perde."),
+    es: ("Editor de imagen, sonido o video", "Se pierde el trabajo que no esté guardado."),
 };
 const GAMES: Entry = Entry {
     ids: &[],
@@ -164,16 +162,16 @@ const FILES: Entry = Entry {
 const STORE: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Store of programs and updates", "An installation in progress may stop. Installed programs stay."),
+    en: ("Store for programs and updates", "An installation in progress may stop. Installed programs stay."),
     pt: ("Loja de programas e atualizações", "Uma instalação em andamento pode parar. Os programas instalados ficam."),
-    es: ("Tienda de programas y actualizaciones", "Una instalación en curso puede detenerse. Lo instalado se queda."),
+    es: ("Tienda de programas", "Una instalación en curso puede detenerse. Lo instalado se queda."),
 };
 const VIRTUAL_MACHINE: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Runs a whole computer inside this one", "The virtual machine turns off as if the power had failed."),
-    pt: ("Roda um computador inteiro dentro deste", "A máquina virtual desliga como em uma queda de energia."),
-    es: ("Ejecuta un equipo completo dentro de este", "La máquina virtual se apaga como en un corte de luz."),
+    en: ("A computer inside this one", "The virtual machine turns off as if the power had failed."),
+    pt: ("Um computador dentro deste", "A máquina virtual desliga como em uma queda de energia."),
+    es: ("Un equipo dentro de este", "La máquina virtual se apaga como en un corte de luz."),
 };
 const CODE_EDITOR: Entry = Entry {
     ids: &[],
@@ -192,12 +190,9 @@ const TEXT_EDITOR: Entry = Entry {
 const AGENT: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Coding assistant in the terminal", "The open conversations stop. Each one can be resumed later."),
-    pt: ("Assistente de programação no terminal", "As conversas abertas param. Dá para retomar cada uma depois."),
-    es: (
-        "Asistente de programación en la terminal",
-        "Las conversaciones abiertas se detienen. Puedes retomarlas después.",
-    ),
+    en: ("Coding assistant", "The open conversations stop. Each one can be resumed later."),
+    pt: ("Assistente de programação", "As conversas abertas param. Dá para retomar cada uma depois."),
+    es: ("Asistente de programación", "Las conversaciones abiertas se detienen. Puedes retomarlas después."),
 };
 const TERMINAL: Entry = Entry {
     ids: &[],
@@ -209,33 +204,30 @@ const TERMINAL: Entry = Entry {
 const MULTIPLEXER: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Keeps terminals open in the background", "All the terminals inside it close, with what runs in them."),
-    pt: ("Mantém terminais abertos em segundo plano", "Todos os terminais dentro dele fecham, com o que roda neles."),
-    es: (
-        "Mantiene terminales abiertas en segundo plano",
-        "Se cierran todas sus terminales, con lo que corre en ellas.",
-    ),
+    en: ("Terminals in the background", "All the terminals inside it close, with what runs in them."),
+    pt: ("Terminais em segundo plano", "Todos os terminais dentro dele fecham, com o que roda neles."),
+    es: ("Terminales en segundo plano", "Se cierran todas sus terminales, con lo que corre en ellas."),
 };
 const SHELL: Entry = Entry {
     ids: &[],
     name: "",
     en: ("Reads and runs typed commands", "The command in progress stops."),
-    pt: ("Lê e executa os comandos digitados", "O comando em andamento é interrompido."),
-    es: ("Lee y ejecuta los comandos escritos", "El comando en curso se interrumpe."),
+    pt: ("Lê e executa comandos digitados", "O comando em andamento é interrompido."),
+    es: ("Lee y ejecuta comandos escritos", "El comando en curso se interrumpe."),
 };
 const LANGUAGE: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Language that another program is written in", "The program that it runs stops."),
-    pt: ("Linguagem em que outro programa foi escrito", "O programa que ela roda deixa de funcionar."),
-    es: ("Lenguaje en el que está escrito otro programa", "El programa que ejecuta deja de funcionar."),
+    en: ("Language that runs another program", "The program that it runs stops."),
+    pt: ("Linguagem que roda outro programa", "O programa que ela roda deixa de funcionar."),
+    es: ("Lenguaje que ejecuta otro programa", "El programa que ejecuta deja de funcionar."),
 };
 const JAVASCRIPT: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Runs programs written in JavaScript", "The program that it runs stops."),
-    pt: ("Roda programas escritos em JavaScript", "O programa que ele roda deixa de funcionar."),
-    es: ("Ejecuta programas escritos en JavaScript", "El programa que ejecuta deja de funcionar."),
+    en: ("Runs programs in JavaScript", "The program that it runs stops."),
+    pt: ("Roda programas em JavaScript", "O programa que ele roda deixa de funcionar."),
+    es: ("Ejecuta programas en JavaScript", "El programa que ejecuta deja de funcionar."),
 };
 const BUILD: Entry = Entry {
     ids: &[],
@@ -247,35 +239,23 @@ const BUILD: Entry = Entry {
 const PACKAGES: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Installs packages and runs scripts of a project", "The installation or the script in progress stops."),
-    pt: ("Instala pacotes e roda scripts de um projeto", "A instalação ou o script em andamento é interrompido."),
-    es: ("Instala paquetes y ejecuta scripts de un proyecto", "La instalación o el script en curso se interrumpe."),
+    en: ("Packages and scripts of a project", "The installation or the script in progress stops."),
+    pt: ("Pacotes e scripts de um projeto", "A instalação ou o script em andamento é interrompido."),
+    es: ("Paquetes y scripts de un proyecto", "La instalación o el script en curso se interrumpe."),
 };
 const CODE_CHECKER: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Checks code for an editor while you type", "The editor has no suggestions or warnings until it is back."),
-    pt: ("Confere o código enquanto você digita no editor", "O editor fica sem sugestões e avisos até ele voltar."),
-    es: (
-        "Revisa el código mientras escribes en el editor",
-        "El editor se queda sin sugerencias ni avisos hasta que vuelva.",
-    ),
+    en: ("Checks the code in the editor", "The editor has no suggestions or warnings until it is back."),
+    pt: ("Confere o código no editor", "O editor fica sem sugestões e avisos até ele voltar."),
+    es: ("Revisa el código en el editor", "El editor se queda sin sugerencias ni avisos hasta que vuelva."),
 };
 const WEB_PROJECT: Entry = Entry {
     ids: &[],
     name: "",
-    en: (
-        "Runs a web project while you work on it",
-        "The project stops opening in the browser until you start it again.",
-    ),
-    pt: (
-        "Roda um projeto web enquanto você trabalha nele",
-        "O projeto para de abrir no navegador até você iniciar de novo.",
-    ),
-    es: (
-        "Ejecuta un proyecto web mientras trabajas en él",
-        "El proyecto deja de abrirse en el navegador hasta que lo inicies.",
-    ),
+    en: ("Web project in development", "The project stops opening in the browser until you start it again."),
+    pt: ("Projeto web em desenvolvimento", "O projeto para de abrir no navegador até você iniciar de novo."),
+    es: ("Proyecto web en desarrollo", "El proyecto deja de abrirse en el navegador hasta que lo inicies."),
 };
 const WEB_APP: Entry = Entry {
     ids: &[],
@@ -287,9 +267,9 @@ const WEB_APP: Entry = Entry {
 const BACKGROUND_TASKS: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Runs background tasks of an app", "Those tasks wait until it is back."),
-    pt: ("Executa tarefas de um sistema em segundo plano", "Essas tarefas esperam até ele voltar."),
-    es: ("Ejecuta tareas de una aplicación en segundo plano", "Esas tareas esperan hasta que vuelva."),
+    en: ("Task queue of an app", "Those tasks wait until it is back."),
+    pt: ("Fila de tarefas de um sistema", "Essas tarefas esperam até ele voltar."),
+    es: ("Cola de tareas de una aplicación", "Esas tareas esperan hasta que vuelva."),
 };
 const API_TOOL: Entry = Entry {
     ids: &[],
@@ -301,45 +281,36 @@ const API_TOOL: Entry = Entry {
 const AI_MODELS: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Runs AI models on this computer", "Programs that use its models get no answer until it is back."),
-    pt: (
-        "Roda modelos de IA neste computador",
-        "Os programas que usam os modelos dele ficam sem resposta até ele voltar.",
-    ),
+    en: ("AI models on this computer", "Programs that use its models get no answer until it is back."),
+    pt: ("Modelos de IA neste computador", "Os programas que usam os modelos dele ficam sem resposta até ele voltar."),
     es: (
-        "Ejecuta modelos de IA en este equipo",
+        "Modelos de IA en este equipo",
         "Los programas que usan sus modelos se quedan sin respuesta hasta que vuelva.",
     ),
 };
 const DATABASE: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Database used by other programs", "Programs that keep their data in it stop working until it is back."),
-    pt: ("Banco de dados usado por outros programas", "Os programas que guardam dados nele param até ele voltar."),
+    en: ("Database of other programs", "Programs that keep their data in it stop working until it is back."),
+    pt: ("Banco de dados de outros programas", "Os programas que guardam dados nele param até ele voltar."),
     es: (
-        "Base de datos que usan otros programas",
+        "Base de datos de otros programas",
         "Los programas que guardan sus datos en ella se detienen hasta que vuelva.",
     ),
 };
 const DATABASE_TOOL: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Tool for looking into databases", "The queries in progress stop. The databases go on."),
-    pt: ("Ferramenta para consultar bancos de dados", "As consultas em andamento param. Os bancos continuam."),
-    es: ("Herramienta para consultar bases de datos", "Las consultas en curso se detienen. Las bases de datos siguen."),
+    en: ("Looks into databases", "The queries in progress stop. The databases go on."),
+    pt: ("Consulta a bancos de dados", "As consultas em andamento param. Os bancos continuam."),
+    es: ("Consulta de bases de datos", "Las consultas en curso se detienen. Las bases de datos siguen."),
 };
 const CACHE: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Keeps data in memory for other programs", "The programs that use it get slow or stop until it is back."),
-    pt: (
-        "Guarda dados na memória para outros programas",
-        "Os programas que o usam ficam lentos ou param até ele voltar.",
-    ),
-    es: (
-        "Guarda datos en memoria para otros programas",
-        "Los programas que lo usan van lentos o se detienen hasta que vuelva.",
-    ),
+    en: ("Fast memory of other programs", "The programs that use it get slow or stop until it is back."),
+    pt: ("Memória rápida de outros programas", "Os programas que o usam ficam lentos ou param até ele voltar."),
+    es: ("Memoria rápida de otros programas", "Los programas que lo usan van lentos o se detienen hasta que vuelva."),
 };
 const WEB_SERVER: Entry = Entry {
     ids: &[],
@@ -358,16 +329,16 @@ const QUEUE: Entry = Entry {
 const SEARCH_ENGINE: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Search engine used by other programs", "Searches in those programs fail until it is back."),
-    pt: ("Motor de busca usado por outros programas", "As buscas nesses programas falham até ele voltar."),
-    es: ("Motor de búsqueda que usan otros programas", "Las búsquedas en esos programas fallan hasta que vuelva."),
+    en: ("Search engine of other programs", "Searches in those programs fail until it is back."),
+    pt: ("Busca usada por outros programas", "As buscas nesses programas falham até ele voltar."),
+    es: ("Búsqueda de otros programas", "Las búsquedas en esos programas fallan hasta que vuelva."),
 };
 const MONITORING: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Watches servers and shows their numbers", "No numbers are collected or shown until it is back."),
-    pt: ("Acompanha servidores e mostra os números deles", "Nenhum número é coletado ou mostrado até ele voltar."),
-    es: ("Vigila servidores y muestra sus números", "No se recopilan ni se muestran números hasta que vuelva."),
+    en: ("Charts and alerts about servers", "No numbers are collected or shown until it is back."),
+    pt: ("Gráficos e alertas de servidores", "Nenhum número é coletado ou mostrado até ele voltar."),
+    es: ("Gráficos y alertas de servidores", "No se recopilan ni se muestran números hasta que vuelva."),
 };
 const AUTOMATION: Entry = Entry {
     ids: &[],
@@ -379,33 +350,30 @@ const AUTOMATION: Entry = Entry {
 const MEDIA_SERVER: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Sends films and music to other devices", "What is playing on the other devices stops."),
-    pt: ("Envia filmes e músicas para outros aparelhos", "O que está tocando nos outros aparelhos para."),
-    es: ("Envía películas y música a otros dispositivos", "Se detiene lo que se reproduce en los otros dispositivos."),
+    en: ("Films and music for other devices", "What is playing on the other devices stops."),
+    pt: ("Filmes e músicas para a casa toda", "O que está tocando nos outros aparelhos para."),
+    es: ("Películas y música para la casa", "Se detiene lo que se reproduce en los otros dispositivos."),
 };
 const CODE_HOST: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Keeps code projects and their history", "The projects stop opening until it is back."),
-    pt: ("Guarda projetos de código e o histórico deles", "Os projetos param de abrir até ele voltar."),
-    es: ("Guarda proyectos de código y su historial", "Los proyectos dejan de abrirse hasta que vuelva."),
+    en: ("Code projects and their history", "The projects stop opening until it is back."),
+    pt: ("Projetos de código e histórico", "Os projetos param de abrir até ele voltar."),
+    es: ("Proyectos de código e historial", "Los proyectos dejan de abrirse hasta que vuelva."),
 };
 const TUNNEL: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Puts something of this computer on the internet", "The public address stops working."),
-    pt: ("Põe algo deste computador na internet", "O endereço público para de funcionar."),
-    es: ("Pone algo de este equipo en internet", "La dirección pública deja de funcionar."),
+    en: ("Local service open to the internet", "The public address stops working."),
+    pt: ("Serviço local aberto na internet", "O endereço público para de funcionar."),
+    es: ("Servicio local abierto a internet", "La dirección pública deja de funcionar."),
 };
 const TEST_MAIL: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Catches the test emails of a project", "The project cannot send test emails until it is back."),
-    pt: ("Recebe os e-mails de teste de um projeto", "O projeto não consegue enviar e-mails de teste até ele voltar."),
-    es: (
-        "Recibe los correos de prueba de un proyecto",
-        "El proyecto no puede enviar correos de prueba hasta que vuelva.",
-    ),
+    en: ("Test emails of a project", "The project cannot send test emails until it is back."),
+    pt: ("E-mails de teste de um projeto", "O projeto não consegue enviar e-mails de teste até ele voltar."),
+    es: ("Correos de prueba de un proyecto", "El proyecto no puede enviar correos de prueba hasta que vuelva."),
 };
 const KUBERNETES: Entry = Entry {
     ids: &[],
@@ -417,37 +385,37 @@ const KUBERNETES: Entry = Entry {
 const KEEPER: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Starts programs and keeps them running", "The programs that it takes care of stop."),
-    pt: ("Inicia programas e os mantém rodando", "Os programas de que ele cuida param."),
-    es: ("Inicia programas y los mantiene en marcha", "Los programas que cuida se detienen."),
+    en: ("Keeps other programs running", "The programs that it takes care of stop."),
+    pt: ("Mantém outros programas rodando", "Os programas de que ele cuida param."),
+    es: ("Mantiene otros programas en marcha", "Los programas que cuida se detienen."),
 };
 const LOG: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Keeps the messages of the system (log)", "New messages are not kept until it is back."),
-    pt: ("Guarda as mensagens do sistema (log)", "As mensagens novas não são guardadas até ele voltar."),
-    es: ("Guarda los mensajes del sistema (log)", "Los mensajes nuevos no se guardan hasta que vuelva."),
+    en: ("Messages of the system (log)", "New messages are not kept until it is back."),
+    pt: ("Mensagens do sistema (log)", "As mensagens novas não são guardadas até ele voltar."),
+    es: ("Mensajes del sistema (log)", "Los mensajes nuevos no se guardan hasta que vuelva."),
 };
 const MEMORY_GUARD: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Closes programs when memory runs out", "The computer may freeze if memory runs out."),
-    pt: ("Fecha programas quando a memória acaba", "O computador pode travar se a memória acabar."),
-    es: ("Cierra programas cuando se acaba la memoria", "El equipo puede congelarse si se acaba la memoria."),
+    en: ("Protects against lack of memory", "The computer may freeze if memory runs out."),
+    pt: ("Protege contra falta de memória", "O computador pode travar se a memória acabar."),
+    es: ("Protege contra la falta de memoria", "El equipo puede congelarse si se acaba la memoria."),
 };
 const NETWORK: Entry = Entry {
     ids: &[],
     name: "",
     en: ("Connects to Wi-Fi, cable and VPN", "Wi-Fi and VPN drop until it is back."),
     pt: ("Conecta ao Wi-Fi, ao cabo e à VPN", "O Wi-Fi e a VPN caem até ele voltar."),
-    es: ("Conecta al Wi-Fi, al cable y a la VPN", "El Wi-Fi y la VPN se caen hasta que vuelva."),
+    es: ("Conecta a Wi-Fi, cable y VPN", "El Wi-Fi y la VPN se caen hasta que vuelva."),
 };
 const WIFI: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Connects to protected Wi-Fi networks", "Wi-Fi drops until it is back."),
+    en: ("Connects to Wi-Fi with a password", "Wi-Fi drops until it is back."),
     pt: ("Conecta a redes Wi-Fi com senha", "O Wi-Fi cai até ele voltar."),
-    es: ("Conecta a redes Wi-Fi con contraseña", "El Wi-Fi se cae hasta que vuelva."),
+    es: ("Conecta a Wi-Fi con contraseña", "El Wi-Fi se cae hasta que vuelva."),
 };
 const VPN: Entry = Entry {
     ids: &[],
@@ -466,9 +434,9 @@ const FIREWALL: Entry = Entry {
 const INTRUDERS: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Blocks whoever keeps guessing passwords", "Repeated attempts are not blocked until it is back."),
-    pt: ("Bloqueia quem tenta adivinhar senhas", "Tentativas repetidas não são bloqueadas até ele voltar."),
-    es: ("Bloquea a quien intenta adivinar contraseñas", "Los intentos repetidos no se bloquean hasta que vuelva."),
+    en: ("Blocks whoever guesses passwords", "Repeated attempts are not blocked until it is back."),
+    pt: ("Barra quem tenta adivinhar senhas", "Tentativas repetidas não são bloqueadas até ele voltar."),
+    es: ("Frena a quien adivina contraseñas", "Los intentos repetidos no se bloquean hasta que vuelva."),
 };
 const PRINTING: Entry = Entry {
     ids: &[],
@@ -487,9 +455,9 @@ const CLOCK: Entry = Entry {
 const KEYS: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Remembers the keys that you unlocked", "You have to type the password of your keys again."),
-    pt: ("Lembra as chaves que você já desbloqueou", "Você precisa digitar de novo a senha das suas chaves."),
-    es: ("Recuerda las claves que ya desbloqueaste", "Tienes que escribir de nuevo la contraseña de tus claves."),
+    en: ("Remembers the unlocked keys", "You have to type the password of your keys again."),
+    pt: ("Lembra as chaves já desbloqueadas", "Você precisa digitar de novo a senha das suas chaves."),
+    es: ("Recuerda las claves desbloqueadas", "Tienes que escribir de nuevo la contraseña de tus claves."),
 };
 const KEYRING: Entry = Entry {
     ids: &[],
@@ -536,9 +504,9 @@ const LOGIN_SCREEN: Entry = Entry {
 const DESKTOP: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Desktop: windows, bar and menus", "The desktop disappears, and your session may end."),
-    pt: ("Área de trabalho: janelas, barra e menus", "A área de trabalho some, e a sua sessão pode terminar."),
-    es: ("Escritorio: ventanas, barra y menús", "El escritorio desaparece y tu sesión puede terminar."),
+    en: ("Desktop, bar and menus", "The desktop disappears, and your session may end."),
+    pt: ("Área de trabalho, barra e menus", "A área de trabalho some, e a sua sessão pode terminar."),
+    es: ("Escritorio, barra y menús", "El escritorio desaparece y tu sesión puede terminar."),
 };
 const WINDOWS: Entry = Entry {
     ids: &[],
@@ -557,41 +525,32 @@ const SESSION: Entry = Entry {
 const TYPING: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Typing: languages, layouts and accents", "Accents and other layouts may fail until you log in again."),
-    pt: ("Digitação: idiomas, teclados e acentos", "Acentos e outros teclados podem falhar até você entrar de novo."),
+    en: ("Typing: languages and accents", "Accents and other layouts may fail until you log in again."),
+    pt: ("Digitação: idiomas e acentos", "Acentos e outros teclados podem falhar até você entrar de novo."),
     es: (
-        "Escritura: idiomas, teclados y acentos",
+        "Escritura: idiomas y acentos",
         "Los acentos y otros teclados pueden fallar hasta que inicies sesión de nuevo.",
     ),
 };
 const PORTAL: Entry = Entry {
     ids: &[],
     name: "",
-    en: (
-        "Lets programs open files and share the screen",
-        "Some programs cannot open files or share the screen until it is back.",
-    ),
+    en: ("Dialogs to pick a file or a screen", "Some programs cannot open files or share the screen until it is back."),
     pt: (
-        "Deixa os programas abrir arquivos e compartilhar a tela",
+        "Janela de escolher arquivo ou tela",
         "Alguns programas não abrem arquivos nem compartilham a tela até ele voltar.",
     ),
     es: (
-        "Deja que los programas abran archivos y compartan pantalla",
+        "Ventana para elegir un archivo",
         "Algunos programas no abren archivos ni comparten la pantalla hasta que vuelva.",
     ),
 };
 const FILE_SEARCH: Entry = Entry {
     ids: &[],
     name: "",
-    en: ("Reads your files so that search finds them", "New files do not show up in searches until it is back."),
-    pt: (
-        "Lê os seus arquivos para que a busca os encontre",
-        "Os arquivos novos não aparecem nas buscas até ele voltar.",
-    ),
-    es: (
-        "Lee tus archivos para que la búsqueda los encuentre",
-        "Los archivos nuevos no aparecen en las búsquedas hasta que vuelva.",
-    ),
+    en: ("Prepares your files for search", "New files do not show up in searches until it is back."),
+    pt: ("Prepara os arquivos para a busca", "Os arquivos novos não aparecem nas buscas até ele voltar."),
+    es: ("Prepara los archivos para buscar", "Los archivos nuevos no aparecen en las búsquedas hasta que vuelva."),
 };
 const SOUND: Entry = Entry {
     ids: &[],
@@ -695,7 +654,13 @@ static ENTRIES: &[Entry] = &[
     Entry { ids: &["gimp"], name: "GIMP", ..CREATIVE },
     Entry { ids: &["inkscape"], name: "Inkscape", ..CREATIVE },
     Entry { ids: &["krita"], name: "Krita", ..CREATIVE },
-    Entry { ids: &["blender"], name: "Blender", ..CREATIVE },
+    Entry {
+        ids: &["blender"],
+        name: "Blender",
+        en: ("3D models and animation", CREATIVE.en.1),
+        pt: ("Modelos e animações em 3D", CREATIVE.pt.1),
+        es: ("Modelos y animaciones en 3D", CREATIVE.es.1),
+    },
     Entry { ids: &["kdenlive"], name: "Kdenlive", ..CREATIVE },
     Entry { ids: &["darktable"], name: "darktable", ..CREATIVE },
     Entry { ids: &["audacity"], name: "Audacity", ..CREATIVE },
@@ -784,9 +749,9 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["dotnet"],
         name: ".NET",
-        en: ("Runs programs written in C#", "The program that it runs stops."),
-        pt: ("Roda programas escritos em C#", "O programa que ele roda deixa de funcionar."),
-        es: ("Ejecuta programas escritos en C#", "El programa que ejecuta deja de funcionar."),
+        en: ("Runs programs in C#", "The program that it runs stops."),
+        pt: ("Roda programas em C#", "O programa que ele roda deixa de funcionar."),
+        es: ("Ejecuta programas en C#", "El programa que ejecuta deja de funcionar."),
     },
     Entry { ids: &["cargo", "rustc"], name: "Cargo", ..BUILD },
     Entry { ids: &["gcc", "g++", "cc1", "cc1plus"], name: "GCC", ..BUILD },
@@ -822,41 +787,23 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["artisan"],
         name: "Laravel Artisan",
-        en: ("Runs tasks and the test server of Laravel", "The task or the server that it runs stops."),
-        pt: (
-            "Roda as tarefas e o servidor de teste do Laravel",
-            "A tarefa ou o servidor que ele roda deixa de funcionar.",
-        ),
-        es: (
-            "Ejecuta tareas y el servidor de prueba de Laravel",
-            "La tarea o el servidor que ejecuta deja de funcionar.",
-        ),
+        en: ("Tasks and server of Laravel", "The task or the server that it runs stops."),
+        pt: ("Tarefas e servidor do Laravel", "A tarefa ou o servidor que ele roda deixa de funcionar."),
+        es: ("Tareas y servidor de Laravel", "La tarea o el servidor que ejecuta deja de funcionar."),
     },
     Entry {
         ids: &["jupyter", "jupyter-lab", "jupyter-notebook", "ipykernel_launcher"],
         name: "Jupyter",
-        en: ("Notebooks that mix code and text", "The variables of the open notebooks are lost. The files stay."),
-        pt: ("Cadernos que misturam código e texto", "As variáveis dos cadernos abertos se perdem. Os arquivos ficam."),
-        es: (
-            "Cuadernos que mezclan código y texto",
-            "Se pierden las variables de los cuadernos abiertos. Los archivos quedan.",
-        ),
+        en: ("Notebooks of code and text", "The variables of the open notebooks are lost. The files stay."),
+        pt: ("Cadernos de código e texto", "As variáveis dos cadernos abertos se perdem. Os arquivos ficam."),
+        es: ("Cuadernos de código y texto", "Se pierden las variables de los cuadernos abiertos. Los archivos quedan."),
     },
     Entry {
         ids: &["playwright", "playwright-core", "@playwright/mcp", "@playwright/test", "@playwright/cli"],
         name: "Playwright",
-        en: (
-            "Controls a browser for tests and for AI agents",
-            "The browsers that it opened close, and the task that uses them fails.",
-        ),
-        pt: (
-            "Controla um navegador para testes e agentes de IA",
-            "Os navegadores que ele abriu fecham, e a tarefa que os usa falha.",
-        ),
-        es: (
-            "Controla un navegador para pruebas y agentes de IA",
-            "Los navegadores que abrió se cierran y falla la tarea que los usa.",
-        ),
+        en: ("Browser used by tests and AI", "The browsers that it opened close, and the task that uses them fails."),
+        pt: ("Navegador usado por testes e IA", "Os navegadores que ele abriu fecham, e a tarefa que os usa falha."),
+        es: ("Navegador usado por pruebas e IA", "Los navegadores que abrió se cierran y falla la tarea que los usa."),
     },
     Entry { ids: &["postman"], name: "Postman", ..API_TOOL },
     Entry { ids: &["insomnia"], name: "Insomnia", ..API_TOOL },
@@ -867,12 +814,9 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["open-webui"],
         name: "Open WebUI",
-        en: ("Web page for talking to AI models", "The page stops opening. The saved conversations stay."),
-        pt: ("Página para conversar com modelos de IA", "A página para de abrir. As conversas salvas ficam."),
-        es: (
-            "Página para conversar con modelos de IA",
-            "La página deja de abrirse. Las conversaciones guardadas quedan.",
-        ),
+        en: ("Conversations with AI models", "The page stops opening. The saved conversations stay."),
+        pt: ("Conversas com modelos de IA", "A página para de abrir. As conversas salvas ficam."),
+        es: ("Conversaciones con modelos de IA", "La página deja de abrirse. Las conversaciones guardadas quedan."),
     },
     // Servers and containers.
     Entry { ids: &["postgresql", "postgres", "postgis", "pgvector", "timescaledb"], name: "PostgreSQL", ..DATABASE },
@@ -910,12 +854,9 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["minio"],
         name: "MinIO",
-        en: ("Stores files for other programs", "Programs that keep files in it stop working until it is back."),
-        pt: ("Guarda arquivos de outros programas", "Os programas que guardam arquivos nele param até ele voltar."),
-        es: (
-            "Guarda archivos de otros programas",
-            "Los programas que guardan archivos en él se detienen hasta que vuelva.",
-        ),
+        en: ("Files of other programs", "Programs that keep files in it stop working until it is back."),
+        pt: ("Arquivos de outros programas", "Os programas que guardam arquivos nele param até ele voltar."),
+        es: ("Archivos de otros programas", "Los programas que guardan archivos en él se detienen hasta que vuelva."),
     },
     Entry { ids: &["grafana", "grafana-server", "grafana-oss"], name: "Grafana", ..MONITORING },
     Entry { ids: &["prometheus"], name: "Prometheus", ..MONITORING },
@@ -935,15 +876,9 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["pihole", "pihole-ftl", "adguardhome"],
         name: "",
-        en: ("Blocks ads for the devices of the network", "Devices that depend on it may stop opening sites."),
-        pt: (
-            "Bloqueia anúncios para os aparelhos da rede",
-            "Os aparelhos que dependem dele podem parar de abrir sites.",
-        ),
-        es: (
-            "Bloquea anuncios para los dispositivos de la red",
-            "Los dispositivos que dependen de él pueden dejar de abrir sitios.",
-        ),
+        en: ("Blocks ads on the network", "Devices that depend on it may stop opening sites."),
+        pt: ("Bloqueia anúncios na rede", "Os aparelhos que dependem dele podem parar de abrir sites."),
+        es: ("Bloquea anuncios en la red", "Los dispositivos que dependen de él pueden dejar de abrir sitios."),
     },
     Entry {
         ids: &["service:docker", "dockerd", "docker-desktop", "com.docker.desktop", "image:docker"],
@@ -965,18 +900,9 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["containerd"],
         name: "containerd",
-        en: (
-            "Part of Docker that keeps containers running",
-            "No container can be started or stopped until it is back.",
-        ),
-        pt: (
-            "Parte do Docker que mantém os containers rodando",
-            "Nenhum container pode ser iniciado ou parado até ele voltar.",
-        ),
-        es: (
-            "Parte de Docker que mantiene los contenedores",
-            "Ningún contenedor se puede iniciar ni detener hasta que vuelva.",
-        ),
+        en: ("Runs the containers of Docker", "No container can be started or stopped until it is back."),
+        pt: ("Roda os containers do Docker", "Nenhum container pode ser iniciado ou parado até ele voltar."),
+        es: ("Ejecuta contenedores de Docker", "Ningún contenedor se puede iniciar ni detener hasta que vuelva."),
     },
     Entry {
         ids: &["podman"],
@@ -990,7 +916,7 @@ static ENTRIES: &[Entry] = &[
         name: "Portainer",
         en: ("Web page for managing containers", "The page stops opening. The containers go on."),
         pt: ("Página para gerenciar containers", "A página para de abrir. Os containers continuam."),
-        es: ("Página para administrar contenedores", "La página deja de abrirse. Los contenedores siguen."),
+        es: ("Página que administra contenedores", "La página deja de abrirse. Los contenedores siguen."),
     },
     Entry { ids: &["k3s", "k3s-agent"], name: "K3s", ..KUBERNETES },
     Entry { ids: &["kubelet"], name: "Kubernetes", ..KUBERNETES },
@@ -1000,9 +926,9 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["init", "systemd"],
         name: "systemd",
-        en: ("Starts and watches the other programs", "Your session or the whole system ends."),
-        pt: ("Inicia e acompanha os outros programas", "A sua sessão ou o sistema inteiro termina."),
-        es: ("Inicia y vigila los demás programas", "Termina tu sesión o el sistema entero."),
+        en: ("Starts the other programs", "Your session or the whole system ends."),
+        pt: ("Inicia os outros programas", "A sua sessão ou o sistema inteiro termina."),
+        es: ("Inicia los demás programas", "Termina tu sesión o el sistema entero."),
     },
     Entry {
         ids: &["dbus", "dbus-daemon", "dbus-broker"],
@@ -1024,29 +950,23 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["systemd-logind"],
         name: "logind",
-        en: (
-            "Takes care of logins and of the power button",
-            "Logging in, suspending and turning off may fail until it is back.",
-        ),
-        pt: ("Cuida do login e do botão de desligar", "Entrar, suspender e desligar podem falhar até ele voltar."),
-        es: (
-            "Gestiona el inicio de sesión y el botón de apagado",
-            "Iniciar sesión, suspender y apagar pueden fallar hasta que vuelva.",
-        ),
+        en: ("Login, suspend and power off", "Logging in, suspending and turning off may fail until it is back."),
+        pt: ("Login, suspensão e desligamento", "Entrar, suspender e desligar podem falhar até ele voltar."),
+        es: ("Inicio de sesión y apagado", "Iniciar sesión, suspender y apagar pueden fallar hasta que vuelva."),
     },
     Entry {
         ids: &["systemd-resolved"],
         name: "systemd-resolved",
         en: ("Finds the address of each site", "Sites stop opening until it is back."),
         pt: ("Encontra o endereço de cada site", "Os sites param de abrir até ele voltar."),
-        es: ("Encuentra la dirección de cada sitio", "Los sitios dejan de abrirse hasta que vuelva."),
+        es: ("Busca la dirección de cada sitio", "Los sitios dejan de abrirse hasta que vuelva."),
     },
     Entry {
         ids: &["systemd-udevd"],
         name: "udev",
-        en: ("Recognises the devices that you plug in", "New devices are not recognised until it is back."),
-        pt: ("Reconhece os aparelhos que você conecta", "Os aparelhos novos não são reconhecidos até ele voltar."),
-        es: ("Reconoce los dispositivos que conectas", "Los dispositivos nuevos no se reconocen hasta que vuelva."),
+        en: ("Recognises plugged in devices", "New devices are not recognised until it is back."),
+        pt: ("Reconhece aparelhos conectados", "Os aparelhos novos não são reconhecidos até ele voltar."),
+        es: ("Reconoce dispositivos conectados", "Los dispositivos nuevos no se reconocen hasta que vuelva."),
     },
     Entry {
         ids: &["cron", "crond", "cronie", "anacron"],
@@ -1062,30 +982,24 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["modemmanager"],
         name: "ModemManager",
-        en: ("Connects to mobile internet with a modem", "Mobile internet drops until it is back."),
-        pt: ("Conecta à internet móvel por um modem", "A internet móvel cai até ele voltar."),
-        es: ("Conecta a internet móvil con un módem", "El internet móvil se cae hasta que vuelva."),
+        en: ("Mobile internet through a modem", "Mobile internet drops until it is back."),
+        pt: ("Internet móvel por modem", "A internet móvel cai até ele voltar."),
+        es: ("Internet móvil por módem", "El internet móvil se cae hasta que vuelva."),
     },
     Entry {
         ids: &["networkd-dispatcher"],
         name: "",
-        en: ("Runs scripts when the network changes", "Those scripts do not run until it is back."),
+        en: ("Runs scripts on network changes", "Those scripts do not run until it is back."),
         pt: ("Roda scripts quando a rede muda", "Esses scripts não rodam até ele voltar."),
-        es: ("Ejecuta scripts cuando cambia la red", "Esos scripts no se ejecutan hasta que vuelva."),
+        es: ("Ejecuta scripts si cambia la red", "Esos scripts no se ejecutan hasta que vuelva."),
     },
     Entry {
         ids: &["avahi-daemon"],
         name: "Avahi",
-        en: (
-            "Finds printers and devices on the local network",
-            "Devices of the network may leave the lists until it is back.",
-        ),
-        pt: (
-            "Encontra impressoras e aparelhos na rede local",
-            "Os aparelhos da rede podem sumir das listas até ele voltar.",
-        ),
+        en: ("Finds devices on the local network", "Devices of the network may leave the lists until it is back."),
+        pt: ("Encontra aparelhos na rede local", "Os aparelhos da rede podem sumir das listas até ele voltar."),
         es: (
-            "Encuentra impresoras y dispositivos en la red local",
+            "Encuentra equipos en la red local",
             "Los dispositivos de la red pueden salir de las listas hasta que vuelva.",
         ),
     },
@@ -1098,16 +1012,10 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["service:ssh", "sshd"],
         name: "SSH",
-        en: (
-            "Lets other computers open a terminal here",
-            "No new connection gets in until it is back. The open ones go on.",
-        ),
-        pt: (
-            "Permite abrir um terminal daqui em outro computador",
-            "Nenhuma conexão nova entra até ele voltar. As abertas continuam.",
-        ),
+        en: ("Terminal access to this computer", "No new connection gets in until it is back. The open ones go on."),
+        pt: ("Acesso a esta máquina por terminal", "Nenhuma conexão nova entra até ele voltar. As abertas continuam."),
         es: (
-            "Permite abrir una terminal de aquí en otro equipo",
+            "Acceso a este equipo por terminal",
             "No entra ninguna conexión nueva hasta que vuelva. Las abiertas siguen.",
         ),
     },
@@ -1121,31 +1029,25 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["smbd", "nmbd", "smb"],
         name: "Samba",
-        en: ("Shares folders with other computers", "The shared folders stop opening on the other computers."),
-        pt: (
-            "Compartilha pastas com outros computadores",
-            "As pastas compartilhadas param de abrir nos outros computadores.",
-        ),
-        es: ("Comparte carpetas con otros equipos", "Las carpetas compartidas dejan de abrirse en los otros equipos."),
+        en: ("Shared folders on the network", "The shared folders stop opening on the other computers."),
+        pt: ("Pastas compartilhadas na rede", "As pastas compartilhadas param de abrir nos outros computadores."),
+        es: ("Carpetas compartidas en la red", "Las carpetas compartidas dejan de abrirse en los otros equipos."),
     },
     Entry {
         ids: &["bluetooth"],
         name: "Bluetooth",
-        en: ("Connects headphones, keyboards and mice", "The Bluetooth devices disconnect."),
-        pt: ("Conecta fones, teclados e mouses sem fio", "Os aparelhos Bluetooth desconectam."),
-        es: ("Conecta auriculares, teclados y ratones", "Los dispositivos Bluetooth se desconectan."),
+        en: ("Headphones, keyboards and mice", "The Bluetooth devices disconnect."),
+        pt: ("Fones, teclados e mouses sem fio", "Os aparelhos Bluetooth desconectam."),
+        es: ("Auriculares, teclados y ratones", "Los dispositivos Bluetooth se desconectan."),
     },
     Entry { ids: &["cups"], name: "CUPS", ..PRINTING },
     Entry { ids: &["cups-browsed"], name: "", ..PRINTING },
     Entry {
         ids: &["colord"],
         name: "",
-        en: ("Sets the colours of the screen and the printer", "Colour profiles cannot be changed until it is back."),
-        pt: ("Acerta as cores da tela e da impressora", "Os perfis de cor não podem ser trocados até ele voltar."),
-        es: (
-            "Ajusta los colores de la pantalla y la impresora",
-            "Los perfiles de color no se pueden cambiar hasta que vuelva.",
-        ),
+        en: ("Colours of the screen and printer", "Colour profiles cannot be changed until it is back."),
+        pt: ("Cores da tela e da impressora", "Os perfis de cor não podem ser trocados até ele voltar."),
+        es: ("Colores de pantalla e impresora", "Los perfiles de color no se pueden cambiar hasta que vuelva."),
     },
     Entry { ids: &["chrony", "chronyd"], name: "chrony", ..CLOCK },
     Entry { ids: &["systemd-timesyncd"], name: "systemd-timesyncd", ..CLOCK },
@@ -1157,48 +1059,33 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["polkit", "polkitd"],
         name: "polkit",
-        en: ("Asks for your password when a program needs permission", "What needs permission fails until it is back."),
-        pt: (
-            "Pede a sua senha quando um programa precisa de permissão",
-            "O que precisa de permissão falha até ele voltar.",
-        ),
-        es: (
-            "Pide tu contraseña cuando un programa necesita permiso",
-            "Lo que necesita permiso falla hasta que vuelva.",
-        ),
+        en: ("Password for protected tasks", "What needs permission fails until it is back."),
+        pt: ("Pede senha para tarefas protegidas", "O que precisa de permissão falha até ele voltar."),
+        es: ("Contraseña para tareas protegidas", "Lo que necesita permiso falla hasta que vuelva."),
     },
     Entry {
         ids: &["accounts-daemon"],
         name: "",
-        en: ("Knows the users of this computer", "Names and pictures of users may leave the login screen."),
-        pt: ("Conhece os usuários deste computador", "Os nomes e as fotos dos usuários podem sumir da tela de login."),
-        es: (
-            "Conoce a los usuarios de este equipo",
-            "Los nombres y fotos pueden desaparecer de la pantalla de inicio.",
-        ),
+        en: ("Users of this computer", "Names and pictures of users may leave the login screen."),
+        pt: ("Usuários deste computador", "Os nomes e as fotos dos usuários podem sumir da tela de login."),
+        es: ("Usuarios de este equipo", "Los nombres y fotos pueden desaparecer de la pantalla de inicio."),
     },
     Entry {
         ids: &["snapd"],
         name: "Snap",
         en: ("Installs and updates Snap programs", "Snap programs are not installed or updated until it is back."),
         pt: (
-            "Instala e atualiza os programas Snap",
+            "Instala e atualiza programas Snap",
             "Os programas Snap não são instalados nem atualizados até ele voltar.",
         ),
-        es: (
-            "Instala y actualiza los programas Snap",
-            "Los programas Snap no se instalan ni actualizan hasta que vuelva.",
-        ),
+        es: ("Instala y actualiza programas Snap", "Los programas Snap no se instalan ni actualizan hasta que vuelva."),
     },
     Entry {
         ids: &["unattended-upgrades"],
         name: "",
-        en: ("Installs security updates by itself", "Security updates wait until it is back."),
-        pt: ("Instala atualizações de segurança sozinho", "As atualizações de segurança esperam até ele voltar."),
-        es: (
-            "Instala actualizaciones de seguridad por su cuenta",
-            "Las actualizaciones de seguridad esperan hasta que vuelva.",
-        ),
+        en: ("Automatic security updates", "Security updates wait until it is back."),
+        pt: ("Atualizações de segurança", "As atualizações de segurança esperam até ele voltar."),
+        es: ("Actualizaciones de seguridad", "Las actualizaciones de seguridad esperan hasta que vuelva."),
     },
     Entry { ids: &["packagekit"], name: "PackageKit", ..INSTALLER },
     Entry { ids: &["apt", "apt-get", "dpkg"], name: "APT", ..INSTALLER },
@@ -1211,9 +1098,9 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["fwupd"],
         name: "fwupd",
-        en: ("Updates the firmware of the devices", "Nothing changes: it starts again when it is needed."),
+        en: ("Updates the firmware of devices", "Nothing changes: it starts again when it is needed."),
         pt: ("Atualiza o firmware dos aparelhos", "Nada muda: ele volta sozinho quando for preciso."),
-        es: ("Actualiza el firmware de los dispositivos", "No cambia nada: vuelve solo cuando hace falta."),
+        es: ("Actualiza el firmware", "No cambia nada: vuelve solo cuando hace falta."),
     },
     Entry {
         ids: &["udisks2"],
@@ -1232,9 +1119,9 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["multipathd"],
         name: "",
-        en: ("Joins several paths to the same disk", "Nothing changes on a computer without that kind of disk."),
-        pt: ("Junta vários caminhos até o mesmo disco", "Nada muda em um computador sem esse tipo de disco."),
-        es: ("Une varios caminos al mismo disco", "No cambia nada en un equipo sin ese tipo de disco."),
+        en: ("Extra paths to the disks", "Nothing changes on a computer without that kind of disk."),
+        pt: ("Caminhos extras até os discos", "Nada muda em um computador sem esse tipo de disco."),
+        es: ("Caminos extra a los discos", "No cambia nada en un equipo sin ese tipo de disco."),
     },
     Entry {
         ids: &["upower"],
@@ -1248,43 +1135,43 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &["thermald"],
         name: "",
-        en: ("Keeps the processor from overheating", "The processor is left with its own protection only."),
-        pt: ("Evita que o processador esquente demais", "O processador fica só com a proteção dele mesmo."),
-        es: ("Evita que el procesador se caliente demasiado", "El procesador se queda solo con su propia protección."),
+        en: ("Protects the processor from heat", "The processor is left with its own protection only."),
+        pt: ("Protege o processador do calor", "O processador fica só com a proteção dele mesmo."),
+        es: ("Protege el procesador del calor", "El procesador se queda solo con su propia protección."),
     },
     Entry {
         ids: &["irqbalance"],
         name: "",
-        en: ("Shares the work of the devices among the cores", "Nothing that you notice on a personal computer."),
-        pt: ("Divide o trabalho dos aparelhos entre os núcleos", "Nada que se perceba em um computador pessoal."),
-        es: ("Reparte el trabajo de los dispositivos entre los núcleos", "Nada que se note en un equipo personal."),
+        en: ("Shares work among the cores", "Nothing that you notice on a personal computer."),
+        pt: ("Divide trabalho entre os núcleos", "Nada que se perceba em um computador pessoal."),
+        es: ("Reparte trabajo entre los núcleos", "Nada que se note en un equipo personal."),
     },
     Entry {
         ids: &["switcheroo-control"],
         name: "",
         en: (
-            "Lets programs use the second graphics card",
+            "Use of the second graphics card",
             "The option of the second graphics card leaves the menus until it is back.",
         ),
-        pt: ("Permite usar a segunda placa de vídeo", "A opção de usar a segunda placa some dos menus até ele voltar."),
+        pt: ("Uso da segunda placa de vídeo", "A opção de usar a segunda placa some dos menus até ele voltar."),
         es: (
-            "Permite usar la segunda tarjeta gráfica",
+            "Uso de la segunda tarjeta gráfica",
             "La opción de la segunda tarjeta sale de los menús hasta que vuelva.",
         ),
     },
     Entry {
         ids: &["nvidia-persistenced"],
         name: "",
-        en: ("Keeps the NVIDIA graphics card ready", "The card takes a little longer to start working."),
-        pt: ("Mantém a placa de vídeo NVIDIA pronta", "A placa demora um pouco mais para começar a trabalhar."),
-        es: ("Mantiene lista la tarjeta gráfica NVIDIA", "La tarjeta tarda un poco más en empezar a trabajar."),
+        en: ("Keeps the NVIDIA card ready", "The card takes a little longer to start working."),
+        pt: ("Deixa a placa NVIDIA pronta", "A placa demora um pouco mais para começar a trabalhar."),
+        es: ("Mantiene lista la tarjeta NVIDIA", "La tarjeta tarda un poco más en empezar a trabajar."),
     },
     Entry {
         ids: &["uuidd"],
         name: "",
-        en: ("Creates unique numbers for programs", "Nothing changes: it starts again when it is needed."),
-        pt: ("Cria números únicos para os programas", "Nada muda: ele volta sozinho quando for preciso."),
-        es: ("Crea números únicos para los programas", "No cambia nada: vuelve solo cuando hace falta."),
+        en: ("Unique numbers for programs", "Nothing changes: it starts again when it is needed."),
+        pt: ("Números únicos para os programas", "Nada muda: ele volta sozinho quando for preciso."),
+        es: ("Números únicos para los programas", "No cambia nada: vuelve solo cuando hace falta."),
     },
     Entry { ids: &["kerneloops", "apport", "whoopsie", "abrtd"], name: "", ..CRASH_REPORT },
     Entry {
@@ -1326,17 +1213,14 @@ static ENTRIES: &[Entry] = &[
         name: "Xorg",
         en: ("Draws everything on the screen", "Your session ends, and the open programs close."),
         pt: ("Desenha tudo o que aparece na tela", "A sua sessão termina, e os programas abertos fecham."),
-        es: ("Dibuja todo lo que aparece en la pantalla", "Tu sesión termina y los programas abiertos se cierran."),
+        es: ("Dibuja todo lo que hay en pantalla", "Tu sesión termina y los programas abiertos se cierran."),
     },
     Entry {
         ids: &["xwayland"],
         name: "Xwayland",
-        en: ("Shows older programs on a Wayland desktop", "The older programs that are open close."),
-        pt: ("Mostra programas antigos na área de trabalho Wayland", "Os programas antigos que estão abertos fecham."),
-        es: (
-            "Muestra programas antiguos en el escritorio Wayland",
-            "Los programas antiguos que están abiertos se cierran.",
-        ),
+        en: ("Shows older programs (X11)", "The older programs that are open close."),
+        pt: ("Mostra programas antigos (X11)", "Os programas antigos que estão abertos fecham."),
+        es: ("Muestra programas antiguos (X11)", "Los programas antiguos que están abiertos se cierran."),
     },
     Entry {
         ids: &["gnome-session-manager", "gnome-session-monitor", "gnome-session-binary", "gnome-session"],
@@ -1404,71 +1288,56 @@ static ENTRIES: &[Entry] = &[
             "gvfs-udisks2-volume-monitor",
         ],
         name: "",
-        en: ("Shows phones, network folders and the trash", "They leave the file manager until it is back."),
-        pt: ("Mostra celulares, pastas de rede e a lixeira", "Eles somem do gerenciador de arquivos até ele voltar."),
-        es: (
-            "Muestra teléfonos, carpetas de red y la papelera",
-            "Desaparecen del gestor de archivos hasta que vuelva.",
-        ),
+        en: ("Trash, phones and network folders", "They leave the file manager until it is back."),
+        pt: ("Lixeira, celular e pastas de rede", "Eles somem do gerenciador de arquivos até ele voltar."),
+        es: ("Papelera y carpetas de red", "Desaparecen del gestor de archivos hasta que vuelva."),
     },
     Entry {
         ids: &["dconf", "dconf-service"],
         name: "dconf",
         en: ("Keeps the settings of the programs", "New settings are not saved until it is back."),
         pt: ("Guarda os ajustes dos programas", "Os ajustes novos não são salvos até ele voltar."),
-        es: ("Guarda los ajustes de los programas", "Los ajustes nuevos no se guardan hasta que vuelva."),
+        es: ("Guarda ajustes de los programas", "Los ajustes nuevos no se guardan hasta que vuelva."),
     },
     Entry {
         ids: &["at-spi-dbus-bus"],
         name: "",
-        en: ("Accessibility: screen readers and magnifiers", "Screen readers stop working until you log in again."),
-        pt: (
-            "Acessibilidade: leitores de tela e lupas",
-            "Os leitores de tela param de funcionar até você entrar de novo.",
-        ),
+        en: ("Screen readers and magnifiers", "Screen readers stop working until you log in again."),
+        pt: ("Leitores de tela e lupas", "Os leitores de tela param de funcionar até você entrar de novo."),
         es: (
-            "Accesibilidad: lectores de pantalla y lupas",
+            "Lectores de pantalla y lupas",
             "Los lectores de pantalla dejan de funcionar hasta que inicies sesión de nuevo.",
         ),
     },
     Entry {
         ids: &["evolution-source-registry", "evolution-calendar-factory", "evolution-addressbook-factory"],
         name: "",
-        en: ("Keeps the calendar and the contacts of the desktop", "They are not updated until it is back."),
-        pt: ("Guarda a agenda e os contatos da área de trabalho", "Eles não são atualizados até ele voltar."),
-        es: ("Guarda la agenda y los contactos del escritorio", "No se actualizan hasta que vuelva."),
+        en: ("Calendar and contacts", "They are not updated until it is back."),
+        pt: ("Agenda e contatos", "Eles não são atualizados até ele voltar."),
+        es: ("Agenda y contactos", "No se actualizan hasta que vuelva."),
     },
     Entry {
         ids: &["org.gnome.evolution-alarm-notify", "evolution-alarm-notify"],
         name: "",
-        en: ("Reminds you of the events in your calendar", "The reminders stop until you log in again."),
-        pt: ("Lembra os compromissos da sua agenda", "Os lembretes param até você entrar de novo na sessão."),
-        es: ("Recuerda los eventos de tu agenda", "Los recordatorios se detienen hasta que inicies sesión de nuevo."),
+        en: ("Reminders of your calendar", "The reminders stop until you log in again."),
+        pt: ("Lembretes da sua agenda", "Os lembretes param até você entrar de novo na sessão."),
+        es: ("Recordatorios de tu agenda", "Los recordatorios se detienen hasta que inicies sesión de nuevo."),
     },
     Entry {
         ids: &["onlineaccounts", "goa-daemon"],
         name: "GNOME Online Accounts",
-        en: (
-            "Connects your online accounts to the desktop",
-            "The calendar and files of those accounts stop until it is back.",
-        ),
-        pt: (
-            "Liga as suas contas online à área de trabalho",
-            "A agenda e os arquivos dessas contas param até ele voltar.",
-        ),
-        es: (
-            "Conecta tus cuentas en línea con el escritorio",
-            "La agenda y los archivos de esas cuentas se detienen hasta que vuelva.",
-        ),
+        en: ("Your online accounts", "The calendar and files of those accounts stop until it is back."),
+        pt: ("As suas contas online", "A agenda e os arquivos dessas contas param até ele voltar."),
+        es: ("Tus cuentas en línea", "La agenda y los archivos de esas cuentas se detienen hasta que vuelva."),
     },
     Entry { ids: &["kdeconnectd", "org.kde.kdeconnect"], name: "KDE Connect", ..PHONE },
     Entry { ids: &["gsconnect"], name: "GSConnect", ..PHONE },
     Entry {
         ids: &["telltop"],
         name: "telltop",
-        en: ("This screen: what weighs on the computer", "This screen closes."),
-        pt: ("Esta tela: o que pesa no computador", "Esta tela fecha."),
-        es: ("Esta pantalla: lo que pesa en el equipo", "Esta pantalla se cierra."),
+        en: ("The program you are looking at", "This screen closes."),
+        pt: ("O programa que você está vendo", "Esta tela fecha."),
+        es: ("El programa que estás viendo", "Esta pantalla se cierra."),
     },
 ];
 
@@ -1537,7 +1406,7 @@ mod tests {
     fn the_same_word_can_be_two_programs() {
         let what = |id: &str| find(id, Text::of("en")).unwrap().what;
         assert_eq!(what("program:ssh"), "Terminal on another computer");
-        assert_eq!(what("service:ssh"), "Lets other computers open a terminal here");
+        assert_eq!(what("service:ssh"), "Terminal access to this computer");
         assert_eq!(what("service:ssh@2-10.0.0.5:22-10.0.0.9:51234"), what("service:ssh"), "one for each connection");
         assert_eq!(name("service:ssh@2-10.0.0.5:22-10.0.0.9:51234").unwrap(), "SSH");
         assert_ne!(what("service:docker"), what("program:docker"));
@@ -1569,7 +1438,7 @@ mod tests {
                 assert_eq!((found.name.as_str(), found.what.as_str()), (entry.name, entry.en.0), "{id}");
             }
             for (what, on_close) in [entry.en, entry.pt, entry.es] {
-                assert!((4..=60).contains(&what.chars().count()) && !what.ends_with('.'), "{what}");
+                assert!((4..=34).contains(&what.chars().count()) && !what.ends_with('.'), "{what}");
                 assert!((4..=100).contains(&on_close.chars().count()) && on_close.ends_with('.'), "{on_close}");
             }
         }

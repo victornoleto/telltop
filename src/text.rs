@@ -167,6 +167,7 @@ pub struct Text {
     // Names that telltop gives.
     pub kernel: &'static str,
     pub kernel_what: &'static str,
+    pub kernel_on_close: &'static str,
     pub container_running: &'static str,
 
     // First start.
@@ -259,8 +260,8 @@ static EN: Text = Text {
     in_swap: "{}% in swap",
     in_folder: "{}% in {}",
     light: "{} light apps",
-    light_closed: "Up to 10 MB each. Enter shows them.",
-    light_open: "Up to 10 MB each. Enter hides them.",
+    light_closed: "Up to 10 MB each. Enter shows all.",
+    light_open: "Up to 10 MB each. Enter hides all.",
 
     if_closed: "If you close it",
     inside: "What is inside",
@@ -380,7 +381,8 @@ static EN: Text = Text {
     cache_failed: "could not keep the explanations: {}",
 
     kernel: "Linux kernel",
-    kernel_what: "The core of the system. It cannot be closed.",
+    kernel_what: "The core of the system",
+    kernel_on_close: "It cannot be closed.",
     container_running: "Container running {}",
 
     setup_intro: "telltop can ask an AI to explain your programs in plain language.",
@@ -437,7 +439,7 @@ static PT_BR: Text = Text {
     in_swap: "{}% no swap",
     in_folder: "{}% em {}",
     light: "{} leves",
-    light_closed: "Até 10 MB cada um. Enter mostra todos.",
+    light_closed: "Até 10 MB cada um. Enter mostra.",
     light_open: "Até 10 MB cada um. Enter esconde.",
 
     if_closed: "Se você fechar",
@@ -558,7 +560,8 @@ static PT_BR: Text = Text {
     cache_failed: "não foi possível guardar as explicações: {}",
 
     kernel: "Kernel do Linux",
-    kernel_what: "O núcleo do sistema. Não pode ser fechado.",
+    kernel_what: "O núcleo do sistema",
+    kernel_on_close: "Não pode ser fechado.",
     container_running: "Container com {}",
 
     setup_intro: "O telltop pode pedir a uma IA que explique os seus programas em linguagem comum.",
@@ -736,7 +739,8 @@ static ES: Text = Text {
     cache_failed: "no se pudieron guardar las explicaciones: {}",
 
     kernel: "Kernel de Linux",
-    kernel_what: "El núcleo del sistema. No se puede cerrar.",
+    kernel_what: "El núcleo del sistema",
+    kernel_on_close: "No se puede cerrar.",
     container_running: "Contenedor con {}",
 
     setup_intro: "telltop puede pedir a una IA que explique tus programas en lenguaje sencillo.",
