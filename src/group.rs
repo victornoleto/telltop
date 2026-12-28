@@ -286,10 +286,12 @@ fn desktop_ids<'a>(procs: &'a [Proc], by_pid: &HashMap<i32, &'a Proc>) -> HashMa
 
 fn parse_desktop(leaf: &str) -> Option<(String, Option<i32>)> {
     let name = leaf.strip_prefix("app-")?;
-    let name = name.strip_prefix("gnome-").unwrap_or(name);
+    let flatpak = name.strip_prefix("flatpak-");
+    let name = flatpak.or(name.strip_prefix("gnome-")).unwrap_or(name);
     if let Some(scope) = name.strip_suffix(".scope") {
         let (id, pid) = scope.rsplit_once('-')?;
-        return Some((unescape(id), Some(pid.parse().ok()?)));
+        // Flatpak puts a random number in the place of the PID.
+        return Some((unescape(id), if flatpak.is_some() { None } else { Some(pid.parse().ok()?) }));
     }
     let (id, _) = name.strip_suffix(".service")?.split_once('@')?;
     Some((unescape(id), None))
@@ -595,6 +597,19 @@ mod tests {
         ]);
         assert_eq!(app_of(&apps, 70).pids, vec![70, 80]);
         assert_eq!(app_of(&apps, 70).roots, vec![70, 80]);
+    }
+
+    #[test]
+    fn a_flatpak_app_has_the_id_of_its_menu_entry() {
+        // The number is a random one, and may be too big for a PID.
+        for number in [80, 4034519513_u32] {
+            let own = format!("{APP}app-flatpak-org.telegram.desktop-{number}.scope");
+            let apps = run(vec![
+                p(70, 1000, "bwrap", &["/usr/bin/bwrap"], &own),
+                p(80, 1000, "gedit", &["/usr/bin/gedit"], &format!("{APP}app-gnome-org.gnome.gedit-80.scope")),
+            ]);
+            assert_eq!(app_of(&apps, 70).id, "desktop:org.telegram.desktop", "{number}");
+        }
     }
 
     #[test]
