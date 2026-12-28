@@ -342,7 +342,13 @@ fn script_name(path: &str) -> String {
     let name = basename(path);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     if GENERIC.contains(&stem) {
-        let folder = path.rsplit('/').skip(1).find(|dir| !FOLDERS.contains(dir));
+        let folders: Vec<&str> = path.split('/').collect();
+        let folder = (0..folders.len() - 1)
+            .rev()
+            // The name of a home folder is a person, not a program.
+            .take_while(|i| *i == 0 || folders[i - 1] != "home")
+            .map(|i| folders[i])
+            .find(|dir| !FOLDERS.contains(dir));
         if let Some(folder) = folder.filter(|dir| !dir.is_empty() && *dir != "." && *dir != "..") {
             return folder.to_string();
         }
@@ -582,6 +588,7 @@ mod tests {
             (&["sudo", "-u", "postgres", "psql"], "sudo", "psql"),
             (&["nginx: worker process", ""], "nginx", "nginx"),
             (&["/usr/bin/node", "/srv/billing/dist/index.js"], "node", "billing"),
+            (&["/usr/bin/python3", "/home/ana/main.py"], "python3", "main.py"),
         ];
         for (args, comm, want) in cases {
             let apps = run(vec![p(600, 900, comm, args, &format!("{APP}run-9.scope"))]);

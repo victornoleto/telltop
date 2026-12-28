@@ -1,5 +1,7 @@
 mod actions;
+mod ai;
 mod collect;
+mod config;
 mod group;
 mod names;
 mod ui;

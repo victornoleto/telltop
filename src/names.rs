@@ -1,12 +1,13 @@
 //! Names and descriptions that are already on the machine, so the list reads well before (or without) any AI.
 
 use crate::group::{App, Kind};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::{env, fs};
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Label {
     pub name: String,
     pub what: String,
