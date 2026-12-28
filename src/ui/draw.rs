@@ -571,9 +571,11 @@ fn port_text(ports: &[u16], t: &Text) -> String {
 /// `Also uses: network 2.6 MB/s.` What would read as zero is left out.
 fn also_uses(app: &App, t: &Text) -> Option<String> {
     let mut uses = Vec::new();
-    let net = speed(app.uses.net);
-    if net != speed(0.0) {
-        uses.push(fill(t.uses_net, &[&net]));
+    for (moved, words) in [(app.uses.disk, t.uses_disk), (app.uses.net, t.uses_net)] {
+        let moved = speed(moved);
+        if moved != speed(0.0) {
+            uses.push(fill(words, &[&moved]));
+        }
     }
     (!uses.is_empty()).then(|| fill(t.also_uses, &[&uses.join(", ")]))
 }

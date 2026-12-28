@@ -986,12 +986,13 @@ pub mod tests {
     #[test]
     fn the_detail_says_what_else_a_program_uses() {
         let mut web = app("program:web", 300, 0.0);
-        web.uses.net = 2.6 * 1048576.0;
+        (web.uses.net, web.uses.disk) = (2.6 * 1048576.0, 120.0 * 1048576.0);
         let (mut ui, now) = started(vec![web, app("program:calm", 200, 0.0)]);
         press(&mut ui, KeyCode::Enter, now);
-        assert!(screen(&mut ui, 80, 24).contains("│ Also uses: network 2.6 MB/s. "), "{}", screen(&mut ui, 80, 24));
+        let text = screen(&mut ui, 80, 24);
+        assert!(text.contains("│ Also uses: disk 120 MB/s, network 2.6 MB/s. "), "{text}");
         ui.listening(HashMap::from([("program:web".to_string(), vec![443, 80])]), now);
-        assert!(screen(&mut ui, 80, 24).contains("│ Ports 443 and 80. Also uses: network 2.6 MB/s. "));
+        assert!(screen(&mut ui, 80, 24).contains("│ Ports 443 and 80. Also uses: disk 120 MB/s, network 2.6 MB/s. "));
         press(&mut ui, KeyCode::Esc, now);
         press(&mut ui, KeyCode::Down, now);
         press(&mut ui, KeyCode::Enter, now);

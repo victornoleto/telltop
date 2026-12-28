@@ -1,6 +1,6 @@
 //! Turns a flat process list into the programs a person would recognise.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// One process, as read from `/proc`.
 #[derive(Debug, Clone, Default)]
@@ -37,6 +37,8 @@ pub struct Proc {
 pub struct Uses {
     /// Bytes per second over the network, both ways together.
     pub net: f64,
+    /// Bytes per second read from and written to the disks.
+    pub disk: f64,
 }
 
 /// What the kernel says about cgroups as a whole.
@@ -47,6 +49,8 @@ pub struct Cgroups {
     pub mem: HashMap<String, (u64, u64)>,
     /// Bytes per second over connections whose process telltop cannot see.
     pub net: HashMap<String, f64>,
+    /// Bytes per second read and written by each service and container.
+    pub disk: HashMap<String, f64>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -111,6 +115,8 @@ pub enum Weight {
 pub const HIGH_CPU: f64 = 15.0;
 /// Bytes per second from which the network is busy enough to ask who uses it.
 pub const BUSY_NET: f64 = (1 << 20) as f64;
+/// The same for the disks.
+pub const BUSY_DISK: f64 = 10.0 * (1 << 20) as f64;
 /// Percent of the machine below which a program is doing next to nothing.
 const AT_REST: f64 = 0.5;
 /// Seconds without anything typed or shown from which a program was left alone.
@@ -129,9 +135,10 @@ impl App {
         }
     }
 
-    /// Too little to explain anything about the machine. Half of a busy network is what the sentence on top names.
+    /// Too little to explain anything about the machine. Half of a busy resource is what the sentence on top names.
     pub fn is_light(&self) -> bool {
-        self.mem < 10 << 20 && self.cpu < AT_REST && self.uses.net < BUSY_NET / 2.0
+        let Uses { net, disk } = self.uses;
+        self.mem < 10 << 20 && self.cpu < AT_REST && net < BUSY_NET / 2.0 && disk < BUSY_DISK / 2.0
     }
 
     /// 0 to 100.
@@ -188,7 +195,7 @@ pub fn group(procs: &[Proc], cgroups: &Cgroups) -> Vec<App> {
                 cpu: members.iter().map(|p| p.cpu).sum(),
                 mem,
                 swap,
-                uses: Uses { net: members.iter().map(|p| p.uses.net).sum() },
+                uses: uses(&members, cgroups),
                 parts: parts(kind_of(id), &members, &roots),
                 pids: sorted(members.iter().map(|p| p.pid)),
                 roots: sorted(roots.iter().map(|p| p.pid)),
@@ -262,6 +269,13 @@ fn memory(members: &[&Proc], cgroup_mem: &HashMap<String, (u64, u64)>) -> (u64, 
         .into_iter()
         .map(|(cgroup, sum)| whole(cgroup).unwrap_or(sum))
         .fold((0, 0), |all, one| (all.0 + one.0, all.1 + one.1))
+}
+
+fn uses(members: &[&Proc], cgroups: &Cgroups) -> Uses {
+    let whole: HashSet<&str> = members.iter().map(|p| p.cgroup.as_str()).collect();
+    let whole: f64 = whole.into_iter().filter_map(|cgroup| cgroups.disk.get(cgroup)).sum();
+    let sum = |of: fn(&Uses) -> f64| members.iter().map(|p| of(&p.uses)).sum::<f64>();
+    Uses { net: sum(|uses| uses.net), disk: sum(|uses| uses.disk) + whole }
 }
 
 /// The app a process starts, or `None` when it belongs to whatever its parent belongs to.
@@ -659,20 +673,39 @@ mod tests {
 
     #[test]
     fn a_program_uses_what_its_processes_use() {
-        let net = |proc: Proc, net: f64| Proc { uses: Uses { net }, ..proc };
+        let net = |proc: Proc, net: f64| Proc { uses: Uses { net, disk: 2.0 * net }, ..proc };
         let scope = format!("{APP}app-org.web.Browser-61.scope");
         let apps = run(vec![
             net(p(61, 1000, "browser", &["/usr/bin/browser"], &scope), 1.0),
             net(p(62, 61, "browser", &["/usr/bin/browser", "--type=utility"], &scope), 2.5),
         ]);
-        assert_eq!(app_of(&apps, 61).uses, Uses { net: 3.5 });
+        assert_eq!(app_of(&apps, 61).uses, Uses { net: 3.5, disk: 7.0 });
     }
 
     #[test]
-    fn a_small_program_that_uses_the_network_a_lot_is_not_light() {
-        let app = |net: f64| App { mem: MB, uses: Uses { net }, ..Default::default() };
-        assert!(app(0.0).is_light() && app(0.4 * MB as f64).is_light());
-        assert!(!app(0.5 * MB as f64).is_light(), "the sentence on top may name it");
+    fn a_small_program_that_keeps_the_machine_busy_is_not_light() {
+        let app = |net: f64, disk: f64| {
+            let uses = Uses { net: net * MB as f64, disk: disk * MB as f64 };
+            App { mem: MB, uses, ..Default::default() }
+        };
+        assert!(app(0.0, 0.0).is_light() && app(0.4, 4.9).is_light());
+        assert!(!app(0.5, 0.0).is_light() && !app(0.0, 5.0).is_light(), "the sentence on top may name it");
+    }
+
+    #[test]
+    fn a_service_and_a_container_use_the_disk_as_a_whole() {
+        let unit = "/system.slice/backup.service";
+        let id = "4d9a82ddc130ef977e86bd99dfb7e3e0ea6e1f01f053db6a1ed6346430aa3837";
+        let container = format!("/system.slice/docker-{id}.scope");
+        let mut procs = base();
+        procs.extend([p(70, 1, "backup", &[], unit), p(71, 70, "gzip", &[], unit)]);
+        // The user may look into this one, which does not make it another program.
+        procs.push(p(80, 1, "node", &["/usr/bin/node", "crawler.js"], &container));
+        let disk =
+            HashMap::from([(unit.to_string(), 5.0), (container, 3.0), ("/system.slice/gone.service".into(), 9.0)]);
+        let apps = group(&procs, &Cgroups { disk, ..Default::default() });
+        assert_eq!((app_of(&apps, 71).uses.disk, app_of(&apps, 80).uses.disk), (5.0, 3.0));
+        assert_eq!(apps.iter().map(|app| app.uses.disk).sum::<f64>(), 8.0);
     }
 
     #[test]

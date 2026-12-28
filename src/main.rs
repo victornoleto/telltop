@@ -3,6 +3,7 @@ mod ai;
 mod catalog;
 mod collect;
 mod config;
+mod disk;
 mod group;
 mod names;
 mod setup;

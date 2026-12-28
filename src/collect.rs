@@ -1,6 +1,7 @@
 //! Reads the state of the machine from `/proc`, `/sys` and cgroups.
 
-use crate::group::{Cgroups, Proc, container_id, system_service};
+use crate::disk::{self, Activity, Who};
+use crate::group::{Cgroups, Proc, Uses, container_id, system_service};
 use crate::sockets::Traffic;
 use procfs::net::{DeviceStatus, dev_status};
 use procfs::process::Stat;
@@ -24,6 +25,8 @@ const CGROUP_ROTATION: u64 = 5;
 /// whole desktop takes over 100 ms.
 const MEMORY_BUDGET: Duration = Duration::from_millis(2);
 const CPU_SMOOTHING_SECS: f64 = 5.0;
+/// Next to nothing for this long means that it is over, and not a pause: the kernel writes to a disk every 5 s.
+const OVER_SECS: f64 = 6.0;
 
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
@@ -51,6 +54,13 @@ pub struct Snapshot {
     pub cpu_pressure: f32,
     pub mem_pressure: f32,
     pub io_pressure: f32,
+}
+
+impl Snapshot {
+    /// Programs wait for it a quarter of the time.
+    pub fn disk_is_slow(&self) -> bool {
+        self.io_pressure >= 25.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -104,6 +114,7 @@ pub struct Collector {
     last: Option<Instant>,
     cores: Vec<(u64, u64)>,
     disk: Flow,
+    activity: Activity,
     net: Flow,
     traffic: Traffic,
     temp_file: Option<PathBuf>,
@@ -114,16 +125,17 @@ pub struct Collector {
 #[derive(Default)]
 struct Flow {
     bytes: (u64, u64),
-    average: Option<f64>,
+    average: Option<(f64, f64)>,
+    /// Seconds with next to nothing, compared with the average.
+    quiet: f64,
 }
 
-/// Bytes per second.
+/// Bytes per second, in and out.
 #[derive(Debug, Default, PartialEq)]
 struct Speed {
-    input: f64,
-    output: f64,
-    /// Both together, averaged like the CPU.
-    both: f64,
+    now: (f64, f64),
+    /// Like the CPU.
+    average: (f64, f64),
 }
 
 impl Flow {
@@ -132,10 +144,15 @@ impl Flow {
         // The first reading has nothing to be compared with.
         let Some(elapsed) = elapsed else { return Speed::default() };
         let speed = |before: u64, now: u64| now.saturating_sub(before) as f64 / elapsed.max(0.001);
-        let (input, output) = (speed(before.0, now.0), speed(before.1, now.1));
-        let both = self.average.map_or(input + output, |average| smooth(average, input + output, elapsed));
-        self.average = Some(both);
-        Speed { input, output, both }
+        let now = (speed(before.0, now.0), speed(before.1, now.1));
+        let average = |before: (f64, f64)| (smooth(before.0, now.0, elapsed), smooth(before.1, now.1, elapsed));
+        let mut average = self.average.map_or(now, average);
+        self.quiet = if now.0 + now.1 < (average.0 + average.1) / 10.0 { self.quiet + elapsed } else { 0.0 };
+        if self.quiet >= OVER_SECS {
+            average = now;
+        }
+        self.average = Some(average);
+        Speed { now, average }
     }
 }
 
@@ -148,6 +165,7 @@ impl Collector {
             last: None,
             cores: Vec::new(),
             disk: Flow::default(),
+            activity: Activity::default(),
             net: Flow::default(),
             traffic: Traffic::default(),
             temp_file: cpu_temp_file(),
@@ -162,22 +180,38 @@ impl Collector {
 
         let mut snapshot = Snapshot { temp: self.temp(), disks: disks(), ..Default::default() };
         self.read_cpu(&mut snapshot);
-        if let Ok(all) = procfs::diskstats() {
-            let disk = self.disk.next(disk_bytes(&all), elapsed);
-            (snapshot.disk_read, snapshot.disk_write, snapshot.disk) = (disk.input, disk.output, disk.both);
-        }
+        let disks = whole_disks(procfs::diskstats().unwrap_or_default());
+        let disk = self.disk.next(disk_bytes(&disks), elapsed);
+        (snapshot.disk_read, snapshot.disk_write) = disk.now;
+        snapshot.disk = disk.average.0 + disk.average.1;
         if let Ok(all) = dev_status() {
             let real = |name: &str| fs::exists(format!("/sys/class/net/{name}/device")).unwrap_or(false);
             let net = self.net.next(card_bytes(&all, real), elapsed);
-            (snapshot.net_in, snapshot.net_out, snapshot.net) = (net.input, net.output, net.both);
+            (snapshot.net_in, snapshot.net_out) = net.now;
+            snapshot.net = net.average.0 + net.average.1;
         }
+        // Absent on kernels built without pressure information.
+        let waited = |some: procfs::PressureRecord| some.avg10.max(some.avg60);
+        snapshot.cpu_pressure = procfs::CpuPressure::current().map_or(0.0, |p| waited(p.some));
+        snapshot.mem_pressure = procfs::MemoryPressure::current().map_or(0.0, |p| waited(p.some));
+        snapshot.io_pressure = procfs::IoPressure::current().map_or(0.0, |p| waited(p.some));
         self.read_procs(elapsed, snapshot.cores.len().max(1));
         self.read_cgroups();
         self.traffic.follow(snapshot.net, self.net.bytes.0 + self.net.bytes.1);
+        if self.activity.is_due(snapshot.disk, snapshot.disk_is_slow()) {
+            let numbers: Vec<String> = disks.iter().map(|disk| format!("{}:{}", disk.major, disk.minor)).collect();
+            let count = disk::count_all(self.known.values().map(|k| &k.proc), self.cgroups.mem.keys(), &numbers);
+            self.activity.add(count, disk.average.into(), elapsed.unwrap_or(0.0));
+        }
         for Known { proc, .. } in self.known.values_mut() {
-            proc.uses.net = self.traffic.by_process.get(&proc.pid).copied().unwrap_or(0.0);
+            let who = Who::Process(proc.pid, proc.start);
+            proc.uses = Uses {
+                net: self.traffic.by_process.get(&proc.pid).copied().unwrap_or(0.0),
+                disk: self.activity.speeds.get(&who).copied().unwrap_or(0.0),
+            };
         }
         self.cgroups.net.clone_from(&self.traffic.by_cgroup);
+        self.cgroups.disk = self.activity.by_cgroup();
         snapshot.procs = self.known.values().map(|k| k.proc.clone()).collect();
         snapshot.procs.sort_unstable_by_key(|p| p.pid);
         snapshot.cgroups = self.cgroups.clone();
@@ -192,11 +226,6 @@ impl Collector {
                 kthreadd.mem = kernel_memory(&mem);
             }
         }
-        // Absent on kernels built without pressure information.
-        let waited = |some: procfs::PressureRecord| some.avg10.max(some.avg60);
-        snapshot.cpu_pressure = procfs::CpuPressure::current().map_or(0.0, |p| waited(p.some));
-        snapshot.mem_pressure = procfs::MemoryPressure::current().map_or(0.0, |p| waited(p.some));
-        snapshot.io_pressure = procfs::IoPressure::current().map_or(0.0, |p| waited(p.some));
         snapshot
     }
 
@@ -317,16 +346,18 @@ impl Collector {
     }
 }
 
-/// Bytes read and written.
-fn disk_bytes(all: &[DiskStat]) -> (u64, u64) {
-    // Whole disks only: partitions and device-mapper volumes would count the same bytes again.
-    let real = |name: &str| {
+/// Partitions and device-mapper volumes would count the same bytes again.
+fn whole_disks(mut all: Vec<DiskStat>) -> Vec<DiskStat> {
+    all.retain(|DiskStat { name, .. }| {
         !["loop", "ram", "zram", "dm-", "md", "sr"].iter().any(|p| name.starts_with(p))
             && fs::exists(format!("/sys/block/{name}")).unwrap_or(false)
-    };
-    all.iter()
-        .filter(|d| real(&d.name))
-        .fold((0, 0), |(r, w), d| (r + d.sectors_read * 512, w + d.sectors_written * 512))
+    });
+    all
+}
+
+/// Bytes read and written.
+fn disk_bytes(disks: &[DiskStat]) -> (u64, u64) {
+    disks.iter().fold((0, 0), |(r, w), d| (r + d.sectors_read * 512, w + d.sectors_written * 512))
 }
 
 /// Bytes received and sent by the network cards. What goes through a bridge or a tunnel either stays on this machine or
@@ -340,7 +371,7 @@ fn card_bytes(all: &HashMap<String, DeviceStatus>, real: impl Fn(&str) -> bool) 
 }
 
 /// Exponential average that forgets at the same pace whatever the sampling interval.
-fn smooth(before: f64, now: f64, elapsed: f64) -> f64 {
+pub fn smooth(before: f64, now: f64, elapsed: f64) -> f64 {
     let weight = 1.0 - (-elapsed / CPU_SMOOTHING_SECS).exp();
     before + weight * (now - before)
 }
@@ -505,13 +536,27 @@ mod tests {
         let mut flow = Flow::default();
         assert_eq!(flow.next((9000, 900), None), Speed::default(), "nothing to compare with");
         let first = flow.next((11_000, 1000), Some(2.0));
-        assert_eq!(first, Speed { input: 1000.0, output: 50.0, both: 1050.0 }, "the first one counts as it is");
+        assert_eq!(first, Speed { now: (1000.0, 50.0), average: (1000.0, 50.0) }, "the first one counts as it is");
         let still = flow.next((11_000, 1000), Some(2.0));
-        assert_eq!((still.input, still.output), (0.0, 0.0));
-        assert!(still.both > 500.0 && still.both < 900.0, "a pause does not end it at once: {}", still.both);
+        assert_eq!(still.now, (0.0, 0.0));
+        assert!(still.average.0 > 500.0 && still.average.0 < 900.0, "a pause does not end it at once: {still:?}");
+        assert!(still.average.1 > 25.0 && still.average.1 < 45.0, "{still:?}");
         // A card that is unplugged takes its count with it.
-        assert_eq!(flow.next((10, 1200), Some(2.0)).input, 0.0);
-        assert_eq!(flow.next((2010, 1200), Some(2.0)).input, 1000.0);
+        assert_eq!(flow.next((10, 1200), Some(2.0)).now.0, 0.0);
+        assert_eq!(flow.next((2010, 1200), Some(2.0)).now.0, 1000.0);
+    }
+
+    #[test]
+    fn what_has_stopped_is_soon_forgotten_and_what_comes_in_bursts_is_not() {
+        let averages = |all: &[u64]| {
+            let mut flow = Flow::default();
+            flow.next((0, 0), None);
+            all.iter().map(|now| flow.next((*now, 0), Some(2.0)).average.0.round()).collect::<Vec<_>>()
+        };
+        assert_eq!(averages(&[200, 200, 200, 200, 200]), [100.0, 67.0, 45.0, 0.0, 0.0], "a copy that ended");
+        // The kernel writes what waits in memory every 5 s.
+        let bursts = averages(&[500, 500, 1000, 1000, 1000, 1500, 1500, 2000, 2000, 2000, 2500]);
+        assert!(bursts.iter().all(|average| *average > 60.0), "{bursts:?}");
     }
 
     #[test]
