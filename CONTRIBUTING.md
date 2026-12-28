@@ -4,7 +4,7 @@ Bug reports and pull requests are welcome. For a new feature, open an issue firs
 write it.
 
 ```sh
-cargo test                                  # real processes that the tests start, and never a real AI
+cargo test                                  # starts real processes, and never a real AI. Needs script and ss
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 docs/pictures.sh                            # draws the pictures of the README again, after a change in the look
@@ -22,6 +22,7 @@ The screen never waits for the other two.
 | `src/collect.rs` | reads `/proc`, `/sys` and cgroups into a `Snapshot` |
 | `src/group.rs` | turns processes into programs, and programs into parts |
 | `src/names.rs` | names already on the machine: `.desktop` files, systemd descriptions, `docker ps` |
+| `src/sockets.rs` | which program listens on which port |
 | `src/catalog.rs` | what common programs are, and what is lost by closing them |
 | `src/ai/` | what is sent, how the answer is checked, the cache, and the providers |
 | `src/actions.rs` | what may be closed, and how |
@@ -37,10 +38,18 @@ to 5.8 GB that way. Reading PSS is slow, so each reading spends up to 2 ms on it
 containers use the numbers of their cgroup. What a program has in swap is part of its number, because closing it frees
 that too. The kernel has what `/proc/meminfo` says that it holds and cannot give back.
 
+**Ports.** `ss` names the processes of the user. For all others it says in which cgroup a socket was opened, and that is
+enough to find the service. Docker holds the ports of its containers, so `docker ps` says whose they are. Asking takes
+about 35 ms, so it happens every 30 seconds, and with every reading while the filter is about ports.
+
+**Untouched.** The access time of `/dev/pts/N` is the last time that a program read a key there, which is what `w` shows as
+idle. Output does not count.
+
 ## Rules that do not bend
 
 - The AI returns text. Nothing in `src/ai/` can act on the machine.
-- Argument values, environment, working folders, user, home and host names never leave the machine. Tests check it.
+- Argument values, environment, working folders, ports, who opened a program, and user, home and host names never leave the
+  machine. Tests check it.
 - Text from processes and from the AI goes through `clean` before it reaches the terminal.
 - A signal goes to a process pinned by PID and start time, never to a PID alone.
 

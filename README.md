@@ -39,17 +39,21 @@ The first start asks for your language and which AI to use, if any.
   shares one row.
 - **Honest memory.** Shared memory is counted once, and what sits in swap is counted too, so a number is what closing the
   program would give back.
+- **Since when, and opened where.** How long a program has been running, the terminal or editor you opened it in, and the
+  sessions that nobody has touched for hours.
+- **Finds who is on a port.** Press `/` and type `:3000` to see what holds that port, or only `:` for everything that
+  listens. Services and containers too, without root.
 - **Explained without AI.** It knows more than 300 common programs: what each one is, and what you lose by closing it.
 - **Explained by AI, if you want.** For all the others, such as extensions and your own services. Works with Claude Code,
   Codex CLI, the Claude API, OpenRouter, OpenAI or a local Ollama. It is off until you choose one.
 - **Closes programs safely.** It says what you lose, asks first, and refuses what would take your session down.
 - **Three languages.** English, português and español, for the screen and for the explanations.
-- **Light.** 8 MB of memory and 0.5% of one CPU thread, with 560 processes and a refresh every 2 seconds.
+- **Light.** 8 MB of memory and 0.7% of one CPU thread, with 580 processes and a refresh every 2 seconds.
 
 From 150 columns on, the detail of the selected program stays beside the list, as above. On a smaller terminal, or to pick
 one of its processes, press `Enter`:
 
-![The detail of VS Code: what it is, what is lost by closing it, its parts with their memory, and its processes](docs/detail.png)
+![The detail of Claude Code: what it is, what is lost by closing it, that it has been running for 6 hours and was opened in VS Code and in a terminal, its ports, its sessions by folder, one of them untouched for 5 hours, and its processes](docs/detail.png)
 
 With an AI, press `a` to ask what would make a difference:
 
@@ -63,7 +67,7 @@ With an AI, press `a` to ask what would make a difference:
 | `Enter` | open the program, or show the light ones |
 | `a` | ask the AI how the machine is doing |
 | `k` | close the program, or the process picked inside it |
-| `/` | filter by name or explanation |
+| `/` | filter by name, explanation or port, as in `:3000` |
 | `m` `c` | sort by memory or CPU |
 | `Esc` | go back, or open the menu |
 | `?` | help |
@@ -151,9 +155,9 @@ knows are not asked about at all.
 ### What is sent
 
 Names of programs, services, container images, extensions and scripts, the path of programs installed by the system, and,
-for a diagnosis, how much each one uses. **Never** command line arguments, environment variables, the folders that
-programs work in, container names, window titles or your user, home folder and machine names. `telltop --show-prompt`
-prints all of it.
+for a diagnosis, how much each one uses, how long it has been running and for how long nobody has touched it. **Never**
+command line arguments, environment variables, the folders that programs work in, their ports, where you opened them,
+container names, window titles or your user, home folder and machine names. `telltop --show-prompt` prints all of it.
 
 A script is known by the name of its package, file or folder, so the name of a project can be sent when it is running on
 its own.
@@ -169,6 +173,7 @@ its own.
 
 - Linux only.
 - Browser tabs have no title outside the browser, so they are counted and not named.
+- Ports are TCP only, and take the `ss` command, which current distributions come with.
 - Memory of other users' processes is an estimate, because the kernel hides the exact figure.
 - The list adds up to less than the memory in use, because some of it belongs to no program, such as files in `/dev/shm`.
 - Where swap is compressed memory (zram, as in Fedora), closing a program gives back less than its number.

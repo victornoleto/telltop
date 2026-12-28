@@ -8,7 +8,10 @@ A tool for daily use. The screen has one job: say what weighs on the machine in 
   detail.
 - **Two channels.** Weight is a word and a bar length. The picked item has an arrow. Colour only repeats it: the screen
   must read the same in one colour.
-- **Calm.** Rows do not jump: CPU is averaged over 5 s and the order holds while the user is moving.
+- **Calm.** Rows do not jump: CPU is averaged over 5 s and the order holds while the user is moving. A time on a row is in
+  whole hours or days, so that it rests too.
+- **Only what says something.** Who opened a program shows for what the user typed in a terminal. A menu entry is always
+  opened by the desktop and a service by systemd, so there it is left out.
 - **Short words.** Every text has an English, a Portuguese and a Spanish version, and each has to fit 60 columns.
 
 ## Colour
@@ -45,8 +48,13 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
   program waits for it. A problem looks like a high weight, and for memory and CPU it names the program that uses the most.
 - Cards below it: CPU, memory, disk. A history graph takes whatever height is left, so no card has a hole.
 - Apps below, full width. From 150 columns on, the detail of the selected program sits beside the list.
-- With the detail beside it, the list has 34 columns for an explanation. After it, dimmed, comes what explains the number:
-  `43% in swap`, or the part or folder with at least 40% of the memory.
+- With the detail beside it, the list has 34 columns for an explanation. After it, dimmed, comes one remark, the first of
+  these that holds: `untouched for 5h`, `43% in swap`, or the part or folder with at least 40% of the memory.
+- In a narrow list a remark shows only where the explanation stays whole. The exception is `untouched for 5h`, which may cut
+  it to 12 columns, because it alone decides what to do with the program.
+- Untouched means no key for an hour in any of its terminals, with the program at rest. It does not say idle: a download
+  needs no keys.
+- A filter that starts with `:` is about ports. The port then leads the row and is never cut.
 - Programs under 10 MB and 0.5% of CPU share the last row, so that every other row is worth reading. `Enter` shows and
   hides them, and the filter always finds them.
 - Numbers are right-aligned. Units stay with the number, because memory mixes MB and GB.

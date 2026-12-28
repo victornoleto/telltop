@@ -21,7 +21,7 @@ const APPS: [(&str, u64, f64); 25] = [
     ("service:org.gnome.Shell@wayland", 282, 1.3),
     ("container:photos-cache", 210, 0.2),
     ("desktop:org.gnome.Nautilus", 164, 0.1),
-    ("program:vite", 152, 1.2),
+    ("program:vite", 152, 0.1),
     ("service:localsearch-3", 121, 0.0),
     ("service:docker", 96, 0.4),
     ("desktop:org.gnome.Ptyxis", 88, 0.7),
@@ -58,6 +58,7 @@ fn invented() -> Ui {
             Some("kernel") => Kind::Kernel,
             _ => Kind::Program,
         };
+        app.age = 6 * 3600 + 12 * 60;
         let start = 9000 + i as i32 * 100;
         app.pids = (start..start + 1 + app.mem as i32 / (300 << 20)).collect();
     }
@@ -82,6 +83,10 @@ fn invented() -> Ui {
         part("folder:~/blog", 251, 0.4, 6203..6205),
         part("folder:~/recipes", 182, 0.3, 6205..6206),
     ];
+    apps[2].parts[1].untouched = Some(5 * 3600);
+    apps[2].openers = vec!["desktop:code".into(), "desktop:org.gnome.Ptyxis".into()];
+    let vite = apps.iter_mut().find(|app| app.id == "program:vite").unwrap();
+    vite.untouched = Some(4 * 3600);
     let editor = "/usr/share/code/code";
     let procs: Vec<Proc> = [
         (4210, 1790, 1.9, "/home/ana/.vscode/extensions/ms-python.vscode-pylance/dist/server.js --stdio"),
@@ -97,14 +102,20 @@ fn invented() -> Ui {
         (4215, 25, 0.0, "--type=utility --utility-sub-type=audio.mojom.AudioService"),
         (4221, 24, 0.0, "--type=zygote --no-zygote-sandbox"),
     ]
+    .map(|(pid, mb, cpu, args)| (pid, mb, cpu, format!("{editor} {args}")))
     .into_iter()
-    .map(|(pid, mb, cpu, args)| Proc {
-        pid,
-        cpu,
-        mem: mb << 20,
-        args: vec![editor.into(), args.into()],
-        ..Default::default()
-    })
+    .chain(
+        [
+            (6200, 392, 17.2, "claude"),
+            (6201, 214, 0.5, "node /home/ana/.npm/_npx/9833/node_modules/@playwright/mcp/cli.js"),
+            (6203, 190, 0.3, "claude --continue"),
+            (6205, 182, 0.3, "claude"),
+            (6202, 101, 0.2, "python3 /home/ana/.local/bin/mcp-server-git --repository webshop"),
+            (6204, 61, 0.1, "node /home/ana/.npm/_npx/9833/node_modules/@playwright/mcp/cli.js"),
+        ]
+        .map(|(pid, mb, cpu, command)| (pid, mb, cpu, command.to_string())),
+    )
+    .map(|(pid, mb, cpu, command)| Proc { pid, cpu, mem: mb << 20, args: vec![command], ..Default::default() })
     .collect();
 
     let mut ui = Ui::new(Me { pid: 1, uid: 1000 }, english());
@@ -147,6 +158,7 @@ fn invented() -> Ui {
         }
         ui.update(Arc::new(Reading { snapshot, apps: apps.clone() }), now);
     }
+    ui.listening(HashMap::from([("program:claude".into(), vec![33965, 35035])]), now);
     let names = LocalNames::with(HashMap::new(), "en");
     ui.labels = apps.iter().map(|app| (app.id.clone(), names.label(app))).collect();
     // What the AI adds.
@@ -212,6 +224,8 @@ fn pictures() {
     let mut one = |name: &str, view: View, theme: &str, width: u16, height: u16| {
         ui.config.theme = theme.into();
         ui.config.ai.provider = crate::config::Provider::ClaudeCli;
+        // The list already shows the detail of the first one.
+        ui.selected = Some(if view == View::Detail { "program:claude" } else { "desktop:code" }.into());
         ui.view = view;
         save(name, 1, &[html(&mut ui, width, height)], width, height);
     };
