@@ -1,14 +1,23 @@
 //! Reads the state of the machine from `/proc`, `/sys` and cgroups.
 
 use crate::group::{Proc, container_id, system_service};
-use procfs::{Current, CurrentSI};
+use procfs::process::Stat;
+use procfs::{Current, CurrentSI, FromRead};
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-/// Costly values (PSS, cgroup memory, command line) are refreshed once every this many samples.
-const ROTATION: u64 = 5;
+/// Command line, executable and cgroup rarely change, so each process is asked again once every this many samples.
+const FACTS_ROTATION: u64 = 30;
+/// A new process may still call exec or be moved to its own cgroup, so it is asked every time for this many samples.
+const YOUNG: u64 = 3;
+const CGROUP_ROTATION: u64 = 5;
+/// Time spent per sample on measuring memory again. The kernel walks every page of a process to answer, which for a
+/// whole desktop takes over 100 ms.
+const MEMORY_BUDGET: Duration = Duration::from_millis(2);
 const CPU_SMOOTHING_SECS: f64 = 5.0;
 
 #[derive(Debug, Clone, Default)]
@@ -45,9 +54,34 @@ struct Known {
     ticks: u64,
     /// False until one full interval has been observed.
     has_cpu: bool,
-    /// RSS pages when `proc.mem` was last measured.
-    measured_rss: u64,
+    memory: Measured,
+    /// Resident pages now.
+    rss: u64,
+    first_seen: u64,
     seen: u64,
+}
+
+/// Memory of a process, as last measured.
+#[derive(Debug, Clone, Copy, Default)]
+struct Measured {
+    bytes: u64,
+    /// Resident pages at that moment.
+    rss: u64,
+    /// Sample in which it was taken, 0 for never.
+    at: u64,
+}
+
+impl Measured {
+    /// What a process gains or loses is almost always its own memory, so the change in resident size, which is free to
+    /// read, keeps the measure current.
+    fn now(&self, rss: u64) -> u64 {
+        let page = procfs::page_size();
+        (self.bytes + rss.saturating_sub(self.rss) * page).saturating_sub(self.rss.saturating_sub(rss) * page)
+    }
+    /// Changed enough for the estimate to deserve a check.
+    fn is_off(&self, rss: u64) -> bool {
+        rss.abs_diff(self.rss) > self.rss / 10
+    }
 }
 
 pub struct Collector {
@@ -100,40 +134,37 @@ impl Collector {
     }
 
     fn read_procs(&mut self, elapsed: Option<f64>, cores: usize) {
-        let Ok(all) = procfs::process::all_processes() else { return };
+        let Ok(all) = fs::read_dir("/proc") else { return };
         let hz = procfs::ticks_per_second() as f64;
-        // A process may exit between the listing and any read below: skip it, it is gone.
-        for process in all.flatten() {
-            let Ok(stat) = process.stat() else { continue };
+        for pid in all.flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok()) {
+            // A process may exit between the listing and any read below: skip it, it is gone.
+            let Some(stat) = read_stat(pid) else { continue };
             // Already ended, only waiting for its parent to notice.
             if stat.state == 'Z' || stat.state == 'X' {
                 continue;
             }
             let ticks = stat.utime + stat.stime;
-            let key = (stat.pid, stat.starttime);
-            let turn = (stat.pid as u64 + self.sample).is_multiple_of(ROTATION);
-
-            let is_new = !self.known.contains_key(&key);
+            let key = (pid, stat.starttime);
+            let turn = (pid as u64 + self.sample).is_multiple_of(FACTS_ROTATION);
             let known = self.known.entry(key).or_insert_with(|| Known {
-                proc: Proc { pid: stat.pid, start: stat.starttime, uid: process.uid().unwrap_or(0), ..Default::default() },
+                proc: Proc { pid, start: stat.starttime, uid: owner(pid), ..Default::default() },
                 // Seen at start-up: its past CPU time is not recent use.
                 ticks: if elapsed.is_none() { ticks } else { 0 },
                 has_cpu: false,
-                measured_rss: 0,
+                memory: Measured::default(),
+                rss: 0,
+                first_seen: self.sample,
                 seen: 0,
             });
             known.seen = self.sample;
+            known.rss = stat.rss;
             let proc = &mut known.proc;
 
             // A process that calls exec keeps its PID and start time but becomes another program.
-            if is_new || turn || proc.comm != stat.comm {
-                proc.args = process.cmdline().unwrap_or_default();
-                proc.exe = process.exe().ok().map(|p| p.to_string_lossy().into_owned());
-                proc.cgroup = read_cgroup(stat.pid);
-            }
-            if is_new || turn || stat.rss.abs_diff(known.measured_rss) > known.measured_rss / 10 {
-                proc.mem = read_memory(&process);
-                known.measured_rss = stat.rss;
+            if turn || proc.comm != stat.comm || self.sample - known.first_seen < YOUNG {
+                proc.args = read_args(pid);
+                proc.exe = fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.to_string_lossy().into_owned());
+                proc.cgroup = read_cgroup(pid);
             }
             proc.comm = stat.comm;
             proc.ppid = stat.ppid;
@@ -148,6 +179,20 @@ impl Collector {
         }
         let sample = self.sample;
         self.known.retain(|_, k| k.seen == sample);
+        self.measure_memory();
+    }
+
+    /// New processes always, then those whose size changed, then the oldest measures, while time lasts.
+    fn measure_memory(&mut self) {
+        let start = Instant::now();
+        let mut queue: Vec<&mut Known> = self.known.values_mut().collect();
+        queue.sort_unstable_by_key(|k| (k.memory.at != 0, !k.memory.is_off(k.rss), k.memory.at));
+        for known in queue {
+            if known.memory.at == 0 || start.elapsed() < MEMORY_BUDGET {
+                known.memory = Measured { bytes: read_memory(known.proc.pid), rss: known.rss, at: self.sample };
+            }
+            known.proc.mem = known.memory.now(known.rss);
+        }
     }
 
     fn read_cgroups(&mut self) {
@@ -159,7 +204,7 @@ impl Collector {
             .collect();
         self.cgroup_mem.retain(|cgroup, _| owned.contains(cgroup.as_str()));
         for (i, cgroup) in owned.into_iter().enumerate() {
-            let turn = (i as u64 + self.sample).is_multiple_of(ROTATION);
+            let turn = (i as u64 + self.sample).is_multiple_of(CGROUP_ROTATION);
             if (turn || !self.cgroup_mem.contains_key(cgroup))
                 && let Ok(stat) = fs::read_to_string(format!("/sys/fs/cgroup{cgroup}/memory.stat"))
             {
@@ -226,21 +271,47 @@ fn busy_percent(before: &[(u64, u64)], now: &[(u64, u64)]) -> Vec<f64> {
         .collect()
 }
 
+/// This runs for every process in every sample, so it is one open and one read. `fs::read` and `procfs::Process` need
+/// twice as many calls.
+fn read_stat(pid: i32) -> Option<Stat> {
+    // Far more than the 52 numbers and the 16 characters of the name can take.
+    let mut buffer = [0; 2048];
+    let n = File::open(format!("/proc/{pid}/stat")).ok()?.read(&mut buffer).ok()?;
+    Stat::from_read(&buffer[..n]).ok()
+}
+
+/// A process that already ended counts as root's: the safe side, because telltop never signals those.
+fn owner(pid: i32) -> u32 {
+    fs::metadata(format!("/proc/{pid}")).map_or(0, |m| m.uid())
+}
+
+fn read_args(pid: i32) -> Vec<String> {
+    let bytes = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let args = bytes.split(|b| *b == 0).map(|arg| String::from_utf8_lossy(arg).into_owned());
+    let mut args: Vec<String> = args.collect();
+    // The list ends with a separator.
+    if args.last().is_some_and(String::is_empty) {
+        args.pop();
+    }
+    args
+}
+
 fn read_cgroup(pid: i32) -> String {
     let text = fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default();
     text.lines().find_map(|line| line.strip_prefix("0::")).unwrap_or("").to_string()
 }
 
 /// PSS splits shared memory fairly. The kernel only shows it for the user's own processes.
-fn read_memory(process: &procfs::process::Process) -> u64 {
+fn read_memory(pid: i32) -> u64 {
     // Read by hand: the typed parser builds a map of every field for this one number.
-    if let Ok(rollup) = fs::read_to_string(format!("/proc/{}/smaps_rollup", process.pid()))
+    if let Ok(rollup) = fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
         && let Some(pss) = rollup.lines().find_map(|l| l.strip_prefix("Pss:"))
         && let Some(kb) = pss.split_whitespace().next().and_then(|n| n.parse::<u64>().ok())
     {
         return kb * 1024;
     }
-    process.status().map_or(0, |s| (s.rssanon.unwrap_or(0) + s.rssshmem.unwrap_or(0)) * 1024)
+    let status = procfs::process::Process::new(pid).and_then(|p| p.status());
+    status.map_or(0, |s| (s.rssanon.unwrap_or(0) + s.rssshmem.unwrap_or(0)) * 1024)
 }
 
 fn cgroup_memory(stat: &str) -> u64 {
@@ -346,5 +417,38 @@ mod tests {
         assert!(s.mem_used > 0 && s.mem_used < s.mem_total);
         assert!(!s.cores.is_empty() && s.procs.len() > 1);
         assert!(s.disks.iter().all(|d| d.used <= d.total));
+    }
+
+    #[test]
+    fn memory_follows_resident_size_between_measurements() {
+        let page = procfs::page_size();
+        let m = Measured { bytes: 100 * page, rss: 400, at: 1 };
+        assert_eq!(m.now(400), 100 * page);
+        assert_eq!(m.now(450), 150 * page, "what a process adds is almost always its own");
+        assert_eq!(m.now(350), 50 * page);
+        assert_eq!(m.now(10), 0);
+        assert!(m.is_off(450) && !m.is_off(401));
+    }
+
+    #[test]
+    fn a_process_that_grows_is_seen_growing() {
+        let mut c = Collector::new();
+        let me = std::process::id() as i32;
+        let mine = |s: Snapshot| s.procs.iter().find(|p| p.pid == me).unwrap().mem;
+        let before = mine(c.sample());
+        let block = vec![1u8; 64 << 20];
+        let after = mine(c.sample());
+        assert!(after >= before + (block.len() as u64 * 9 / 10), "{before} then {after}");
+    }
+
+    #[test]
+    fn what_is_read_by_hand_matches_the_library() {
+        let me = procfs::process::Process::myself().unwrap();
+        let (mine, theirs) = (read_stat(me.pid).unwrap(), me.stat().unwrap());
+        assert_eq!((mine.comm, mine.ppid, mine.starttime, mine.tty_nr), (theirs.comm, theirs.ppid, theirs.starttime, theirs.tty_nr));
+        assert_eq!(read_args(me.pid), me.cmdline().unwrap());
+        assert_eq!(owner(me.pid), me.uid().unwrap());
+        assert!(read_args(2).is_empty(), "kernel threads have none");
+        assert!(read_stat(-5).is_none());
     }
 }
