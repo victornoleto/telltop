@@ -79,8 +79,8 @@ closes, `Esc` brings back what you had.
 
 ![The options over the list: theme, language, refresh, provider and model](docs/options.png)
 
-There are eight themes. These are `dracula`, `nord`, `gruvbox`, `tokyo-night`, `mono` and `paper`. The other two are
-`telltop`, the one in the pictures above, and `terminal`, which uses the colours of your terminal.
+There are eight themes. Row by row, these are `dracula` and `nord`, `gruvbox` and `tokyo-night`, `mono` and `paper`. The
+other two are `telltop`, the one in most pictures here, and `terminal`, which uses the colours of your terminal.
 
 ![Six screens, one for each theme](docs/themes.png)
 
