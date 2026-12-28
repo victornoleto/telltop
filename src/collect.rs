@@ -3,6 +3,7 @@
 use crate::group::{Proc, container_id, system_service};
 use procfs::process::Stat;
 use procfs::{Current, CurrentSI, FromRead};
+use rustix::time::{ClockId, clock_gettime};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
@@ -148,7 +149,8 @@ impl Collector {
     fn read_procs(&mut self, elapsed: Option<f64>, cores: usize) {
         let Ok(all) = fs::read_dir("/proc") else { return };
         let hz = procfs::ticks_per_second() as f64;
-        let uptime = procfs::Uptime::current().map_or(0.0, |up| up.uptime);
+        // In an LXC container `/proc/uptime` counts from the start of the container, and the start of a process does not.
+        let uptime = clock_gettime(ClockId::Boottime).tv_sec as f64;
         for pid in all.flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok()) {
             // A process may exit between the listing and any read below: skip it, it is gone.
             let Some(stat) = read_stat(pid) else { continue };
@@ -185,7 +187,7 @@ impl Collector {
             }
             proc.ppid = stat.ppid;
             proc.tty = stat.tty_nr;
-            // Below zero for one that started after `uptime` was read, and then this gives 0.
+            // Below zero for one that has just started, and then this gives 0.
             proc.age = (uptime - stat.starttime as f64 / hz) as u64;
             proc.untouched = last_key(pid, &stat).map(|ago| ago.min(proc.age));
             proc.comm = stat.comm;
