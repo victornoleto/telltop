@@ -90,6 +90,11 @@ impl App {
         }
     }
 
+    /// Too little to explain anything about the machine.
+    pub fn is_light(&self) -> bool {
+        self.mem < 10 << 20 && self.cpu < 0.5
+    }
+
     /// 0 to 100.
     pub fn swap_share(&self) -> f64 {
         100.0 * self.swap as f64 / self.mem.max(1) as f64

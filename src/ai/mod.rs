@@ -109,20 +109,16 @@ pub enum Advice {
     Keep,
 }
 
-/// Below this a program does not explain anything about the machine, and its local name is enough.
-fn worth_explaining(mem: u64, cpu: f64) -> bool {
-    mem >= 10 << 20 || cpu >= 0.5
-}
-
 /// Parts with a name of their own. The usual ones (`window`, `network`…) already read well, and a folder is the owner's.
 fn worth_explaining_part(part: &Part) -> bool {
     const USUAL: [&str; 7] = ["main", "window", "extension", "graphics", "network", "background", "helper"];
     part.mem >= 50 << 20 && part.folder().is_none() && !USUAL.contains(&part.key.as_str())
 }
 
-/// Everything in `app` that deserves an explanation, by the key its label will have.
+/// Everything in `app` that deserves an explanation, by the key its label will have. For light programs the local name
+/// is enough.
 pub fn keys(app: &App) -> Vec<String> {
-    if app.kind == Kind::Kernel || !worth_explaining(app.mem, app.cpu) {
+    if app.kind == Kind::Kernel || app.is_light() {
         return Vec::new();
     }
     let parts = app.parts.iter().filter(|p| worth_explaining_part(p)).map(|p| format!("{}/{}", app.id, p.key));

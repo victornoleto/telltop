@@ -1,7 +1,7 @@
 //! Draws the state in `mod.rs`. Layout rules are in DESIGN.md.
 
 use super::format::{clean, fit, graph, hanging, size, speed};
-use super::{Answer, Closing, Diagnosing, Sort, Stage, Theme, Tone, Ui, View, menu, processes};
+use super::{Answer, Closing, Diagnosing, LIGHT, Sort, Stage, Theme, Tone, Ui, View, menu, processes};
 use crate::actions::{Reason, Verdict};
 use crate::ai::Advice;
 use crate::group::{App, HIGH_CPU, Kind, Part, Weight};
@@ -292,8 +292,14 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
     let hints = if ui.typing {
         keys(&[("Enter", t.key_keep), ("Esc", t.key_clear)], theme)
     } else {
+        let light = ui.selected.as_deref() == Some(LIGHT);
+        let enter = match (light, ui.unfolded) {
+            (false, _) => t.key_details,
+            (true, false) => t.key_show,
+            (true, true) => t.key_hide,
+        };
         let all = [
-            ("Enter", t.key_details),
+            ("Enter", enter),
             ("a", t.key_diagnose),
             ("k", t.key_close),
             ("Esc", t.key_menu),
@@ -302,7 +308,8 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
             ("?", t.key_help),
             ("q", t.key_quit),
         ];
-        keys_within(room, &all, theme)
+        let useful: Vec<_> = all.into_iter().filter(|(key, _)| !(light && *key == "k")).collect();
+        keys_within(room, &useful, theme)
     };
     let title = Line::from(title);
     let room = room.saturating_sub(title.width() + 3);
@@ -344,7 +351,7 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
     let lines: Vec<Line> = ui.rows[ui.scroll..]
         .iter()
         .take(height)
-        .filter_map(|id| ui.app(id))
+        .filter_map(|id| ui.row(id))
         .map(|app| app_row(app, ui, &columns, theme))
         .collect();
     frame.render_widget(Paragraph::new(lines), list);
@@ -430,6 +437,9 @@ fn main_part(app: &App, ui: &Ui) -> Option<String> {
 }
 
 fn part_name(app: &App, part: &Part, ui: &Ui) -> String {
+    if app.id == LIGHT {
+        return ui.app(&part.key).map(|app| ui.label(app).name).unwrap_or_default();
+    }
     if let Some(label) = ui.labels.get(&format!("{}/{}", app.id, part.key)) {
         return label.name.clone();
     }
@@ -467,7 +477,8 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 fn detail(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme, focused: bool) {
-    let title = ui.selected_app().map(|app| ui.label(app).name).unwrap_or_default();
+    let shown = |ui: &Ui| ui.row(ui.selected.as_deref()?).cloned();
+    let title = shown(ui).map(|app| ui.label(&app).name).unwrap_or_default();
     let title = format!(" {} ", fit(&title, area.width.saturating_sub(4) as usize));
     let mut block = card(Span::styled(title, theme.title()), theme.frame());
     if focused {
@@ -478,8 +489,8 @@ fn detail(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme, focused: bo
     }
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
-    let Some(app) = ui.selected_app() else { return };
-    let (lines, picked) = detail_lines(app, ui, inner.width as usize, theme);
+    let Some(app) = shown(ui) else { return };
+    let (lines, picked) = detail_lines(&app, ui, inner.width as usize, theme);
     let height = inner.height as usize;
     // Keep the picked process in view. Without one, show the top.
     ui.detail_scroll = match picked.filter(|_| focused) {

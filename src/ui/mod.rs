@@ -15,7 +15,7 @@ use crate::actions::{Me, Target, Verdict, verdict};
 use crate::ai::{Diagnosis, Suggestion};
 use crate::collect::Snapshot;
 use crate::config::Config;
-use crate::group::{App, Proc};
+use crate::group::{App, Kind, Part, Proc};
 use crate::names::Label;
 use crate::text::{Text, fill};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -24,6 +24,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// The id of the row that stands for all the light programs. It is not a program, so nothing can close it.
+pub const LIGHT: &str = "light";
 /// How long a program may take to end before telltop offers to force it.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// How long the order holds after the user last moved.
@@ -126,7 +128,7 @@ pub struct History {
     pub read: VecDeque<f64>,
     pub write: VecDeque<f64>,
     pub cores: Vec<VecDeque<f64>>,
-    /// CPU of the programs that are running, by id.
+    /// CPU of the programs that are running, by id, and of the light ones together.
     pub apps: HashMap<String, VecDeque<f64>>,
 }
 
@@ -148,10 +150,11 @@ impl History {
             push(series, *value, SHORT_HISTORY);
         }
         let mut before = std::mem::take(&mut self.apps);
-        for app in &reading.apps {
-            let mut series = before.remove(&app.id).unwrap_or_default();
-            push(&mut series, app.cpu, SHORT_HISTORY);
-            self.apps.insert(app.id.clone(), series);
+        let light = reading.apps.iter().filter(|app| app.is_light()).map(|app| app.cpu).sum();
+        for (id, cpu) in reading.apps.iter().map(|app| (app.id.as_str(), app.cpu)).chain([(LIGHT, light)]) {
+            let mut series = before.remove(id).unwrap_or_default();
+            push(&mut series, cpu, SHORT_HISTORY);
+            self.apps.insert(id.into(), series);
         }
     }
 }
@@ -165,8 +168,12 @@ pub struct Ui {
     /// True while the filter is being typed.
     pub typing: bool,
     pub history: History,
-    /// App ids in the order they are shown.
+    /// App ids in the order they are shown, with `LIGHT` before the light ones.
     pub rows: Vec<String>,
+    /// What the row `LIGHT` stands for, when there is one.
+    light: Option<App>,
+    /// True while the light programs are listed one by one.
+    pub unfolded: bool,
     pub selected: Option<String>,
     pub scroll: usize,
     /// Where the rows were last drawn, to match mouse clicks.
@@ -200,6 +207,8 @@ impl Ui {
             typing: false,
             history: History::default(),
             rows: Vec::new(),
+            light: None,
+            unfolded: false,
             selected: None,
             scroll: 0,
             list_area: Rect::default(),
@@ -296,29 +305,49 @@ impl Ui {
 
     /// Decides which apps are listed, in which order, and keeps the selection on something that exists.
     fn arrange(&mut self, now: Instant) {
-        let mut apps: Vec<&App> = self.reading.apps.iter().filter(|a| self.matches(a)).collect();
-        apps.sort_by(|a, b| {
-            let by_value = match self.sort {
-                Sort::Memory => b.mem.cmp(&a.mem),
-                Sort::Cpu => b.cpu.total_cmp(&a.cpu),
-            };
-            by_value.then_with(|| a.id.cmp(&b.id))
-        });
-        let mut rows: Vec<String> = apps.into_iter().map(|a| a.id.clone()).collect();
-        if self.held_until.is_some_and(|until| now < until) {
-            let place: HashMap<&str, usize> = self.rows.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
-            // Stable sort: rows that are new here keep their order and go last.
-            rows.sort_by_key(|id| place.get(id.as_str()).copied().unwrap_or(usize::MAX));
-        }
-        let before = std::mem::replace(&mut self.rows, rows);
-        let selected = self.selected.clone();
-
         // Until the user moves, the selection rests on the heaviest app rather than following the first one seen.
-        let current = self.selected.take().filter(|_| self.moved);
-        let place = current.and_then(|id| before.iter().position(|row| *row == id));
-        self.selected = place
-            .and_then(|at| {
-                before[at..].iter().chain(before[..at].iter().rev()).find(|id| self.rows.contains(id)).cloned()
+        let current = self.selected.clone().filter(|_| self.moved);
+        // While the user moves, every row that was on screen keeps its place.
+        let held = self.held_until.is_some_and(|until| now < until);
+        let place: HashMap<&str, usize> = self.rows.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+        let place = |id: &str| place.get(id).copied().filter(|_| held);
+        let ordered = |mut apps: Vec<&App>| -> Vec<String> {
+            apps.sort_by(|a, b| {
+                let by_value = match self.sort {
+                    Sort::Memory => b.mem.cmp(&a.mem),
+                    Sort::Cpu => b.cpu.total_cmp(&a.cpu),
+                };
+                by_value.then_with(|| a.id.cmp(&b.id))
+            });
+            // Stable sort: rows that are new here keep their order and go last.
+            apps.sort_by_key(|app| place(&app.id).unwrap_or(usize::MAX));
+            apps.into_iter().map(|app| app.id.clone()).collect()
+        };
+
+        // Light programs share one row, except the one in use and those that were above it a moment ago.
+        let header = self.rows.iter().position(|id| id == LIGHT).unwrap_or(usize::MAX);
+        let stays = |app: &App| {
+            (!self.unfolded && current.as_ref() == Some(&app.id)) || place(&app.id).is_some_and(|at| at < header)
+        };
+        let listed: Vec<&App> = self.reading.apps.iter().filter(|a| self.matches(a)).collect();
+        let (light, heavy): (Vec<&App>, Vec<&App>) = listed.iter().partition(|app| app.is_light() && !stays(app));
+        let gathered = self.filter.is_empty() && light.len() > 1 && !heavy.is_empty();
+        let group = gathered.then(|| gather(&light));
+        let rows = if gathered {
+            let light = if self.unfolded { ordered(light) } else { Vec::new() };
+            ordered(heavy).into_iter().chain([LIGHT.to_string()]).chain(light).collect()
+        } else {
+            ordered(listed)
+        };
+        self.light = group;
+        let before = std::mem::replace(&mut self.rows, rows);
+        let selected = self.selected.take();
+        self.selected = current
+            .and_then(|id| {
+                // When it ended, the closest one that is still there takes its place.
+                let at = before.iter().position(|row| *row == id).unwrap_or(before.len());
+                let near = before[at..].iter().chain(before[..at].iter().rev());
+                std::iter::once(&id).chain(near).find(|id| self.rows.contains(id)).cloned()
             })
             .or_else(|| self.rows.first().cloned());
         if self.selected != selected {
@@ -387,7 +416,7 @@ impl Ui {
             KeyCode::PageDown => self.step(page, now),
             KeyCode::Home => self.step(-(isize::MAX / 2), now),
             KeyCode::End => self.step(isize::MAX / 2, now),
-            KeyCode::Enter if self.view == View::List && self.selected.is_some() => self.open(),
+            KeyCode::Enter if self.view == View::List && self.selected.is_some() => self.open(now),
             KeyCode::Char('/') => {
                 self.view = View::List;
                 self.typing = true;
@@ -490,7 +519,7 @@ impl Ui {
                 let at = self.scroll + (mouse.row - self.list_area.y) as usize;
                 let Some(id) = self.rows.get(at).cloned() else { return Action::None };
                 if self.selected.as_ref() == Some(&id) && self.moved {
-                    self.open();
+                    self.open(now);
                 } else {
                     self.select(id, now);
                 }
@@ -518,7 +547,14 @@ impl Ui {
         Action::None
     }
 
-    fn open(&mut self) {
+    fn open(&mut self, now: Instant) {
+        if self.selected.as_deref() == Some(LIGHT) {
+            self.unfolded = !self.unfolded;
+            self.rearrange(now);
+            // As many of them as fit, below the row that was just opened.
+            self.scroll = self.rows.iter().position(|id| id == LIGHT).unwrap_or(0);
+            return;
+        }
         self.detail_scroll = 0;
         self.detail_pid = None;
         self.view = View::Detail;
@@ -608,7 +644,7 @@ impl Ui {
                 self.clear_filter();
                 self.rearrange(now);
                 self.select(id, now);
-                if key.code == KeyCode::Enter { self.open() } else { self.ask_to_close() }
+                if key.code == KeyCode::Enter { self.open(now) } else { self.ask_to_close() }
             }
             KeyCode::Char('a') => return self.diagnose(),
             KeyCode::Char('q') => return Action::Quit,
@@ -636,16 +672,43 @@ impl Ui {
         self.reading.apps.iter().find(|a| a.id == id)
     }
 
+    /// What a row shows. Only for drawing: the light programs together are not something to act on.
+    pub fn row(&self, id: &str) -> Option<&App> {
+        self.app(id).or(self.light.as_ref().filter(|light| light.id == id))
+    }
+
     pub fn selected_app(&self) -> Option<&App> {
         self.app(self.selected.as_deref()?)
     }
 
     pub fn label(&self, app: &App) -> Label {
+        if app.id == LIGHT {
+            let what = if self.unfolded { self.text.light_open } else { self.text.light_closed };
+            let name = fill(self.text.light, &[&app.parts.len().to_string()]);
+            return Label { name, what: what.into(), ..Default::default() };
+        }
         self.labels.get(&app.id).cloned().unwrap_or_else(|| {
             // Shown for a moment at start-up, while names are being looked up.
             let name = app.id.split_once(':').map_or(app.id.as_str(), |(_, name)| name);
             Label { name: clean(name), ..Default::default() }
         })
+    }
+}
+
+/// The light programs as one, with a part for each. Give the heaviest first.
+fn gather(light: &[&App]) -> App {
+    let part = |app: &&App| Part { key: app.id.clone(), pids: app.pids.clone(), cpu: app.cpu, mem: app.mem };
+    let mut pids: Vec<i32> = light.iter().flat_map(|app| app.pids.iter().copied()).collect();
+    pids.sort_unstable();
+    App {
+        id: LIGHT.into(),
+        kind: Kind::Program,
+        pids,
+        roots: Vec::new(),
+        cpu: light.iter().map(|app| app.cpu).sum(),
+        mem: light.iter().map(|app| app.mem).sum(),
+        swap: light.iter().map(|app| app.swap).sum(),
+        parts: light.iter().map(part).collect(),
     }
 }
 
@@ -658,7 +721,6 @@ pub mod tests {
     use super::*;
     use crate::ai::Advice;
     use crate::config::Provider;
-    use crate::group::{Kind, Part};
     use ratatui::style::Color;
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -766,6 +828,112 @@ pub mod tests {
         press(&mut ui, KeyCode::Enter, now);
         assert!(!ui.typing);
         assert_eq!(ui.rows, ["program:redis"], "Enter keeps the filter");
+    }
+
+    /// Two that weigh, by memory and by CPU, and two that do not.
+    fn mixed() -> Vec<App> {
+        vec![
+            app("program:big", 900, 0.0),
+            app("program:busy", 5, 2.0),
+            app("program:a", 9, 0.1),
+            app("program:b", 3, 0.2),
+        ]
+    }
+
+    #[test]
+    fn light_programs_share_one_row_after_the_others() {
+        let (mut ui, now) = started(mixed());
+        assert_eq!(ui.rows, ["program:big", "program:busy", LIGHT]);
+        let text = screen(&mut ui, 120, 30);
+        let row = text.lines().find(|l| l.contains("2 light apps")).expect(&text);
+        assert!(row.contains("12 MB") && row.contains("0.3%") && row.contains("low"), "{row}");
+        press(&mut ui, KeyCode::Char('c'), now);
+        assert_eq!(ui.rows, ["program:busy", "program:big", LIGHT]);
+
+        press(&mut ui, KeyCode::End, now);
+        press(&mut ui, KeyCode::Enter, now);
+        assert_eq!(ui.rows, ["program:busy", "program:big", LIGHT, "program:b", "program:a"], "by CPU as well");
+        assert_eq!((&ui.view, ui.selected.as_deref()), (&View::List, Some(LIGHT)));
+        press(&mut ui, KeyCode::Enter, now);
+        assert_eq!(ui.rows, ["program:busy", "program:big", LIGHT]);
+    }
+
+    #[test]
+    fn there_is_nothing_to_gather_in_one_program_or_when_all_are_light() {
+        let (ui, _) = started(vec![app("program:big", 900, 0.0), app("program:a", 9, 0.1)]);
+        assert_eq!(ui.rows, ["program:big", "program:a"]);
+        let (ui, _) = started(vec![app("program:a", 9, 0.1), app("program:b", 3, 0.2), app("program:c", 1, 0.2)]);
+        assert_eq!(ui.rows, ["program:a", "program:b", "program:c"]);
+    }
+
+    #[test]
+    fn a_filter_finds_light_programs_too() {
+        let (mut ui, now) = started(mixed());
+        press(&mut ui, KeyCode::Char('/'), now);
+        "program:".chars().for_each(|c| _ = press(&mut ui, KeyCode::Char(c), now));
+        assert_eq!(ui.rows, ["program:big", "program:a", "program:busy", "program:b"]);
+        press(&mut ui, KeyCode::Char('b'), now);
+        press(&mut ui, KeyCode::Enter, now);
+        press(&mut ui, KeyCode::End, now);
+        assert_eq!(ui.selected.as_deref(), Some("program:b"));
+        press(&mut ui, KeyCode::Esc, now);
+        assert_eq!(ui.rows, ["program:big", "program:a", "program:busy", "program:b"], "one left is not a group");
+        assert_eq!(ui.selected.as_deref(), Some("program:b"), "what the user picked stays picked");
+    }
+
+    #[test]
+    fn nothing_can_close_the_light_programs_as_a_group() {
+        let (mut ui, now) = started(mixed());
+        press(&mut ui, KeyCode::End, now);
+        assert_eq!(ui.selected.as_deref(), Some(LIGHT));
+        assert_eq!(press(&mut ui, KeyCode::Char('k'), now), Action::None);
+        assert_eq!(ui.view, View::List);
+        assert!(!screen(&mut ui, 120, 30).contains("k close"), "nor is it offered");
+    }
+
+    #[test]
+    fn a_program_in_use_does_not_disappear_when_it_gets_light() {
+        let with = |mb: u64| {
+            let mut apps = mixed();
+            apps.push(app("program:mine", mb, 0.0));
+            reading(apps)
+        };
+        let (mut ui, now) = started(vec![]);
+        ui.update(with(12), now);
+        press(&mut ui, KeyCode::Down, now);
+        assert_eq!(ui.selected.as_deref(), Some("program:mine"));
+        press(&mut ui, KeyCode::Enter, now);
+        let later = now + HOLD * 2;
+        ui.update(with(8), later);
+        assert_eq!((&ui.view, ui.selected.as_deref()), (&View::Detail, Some("program:mine")), "the detail stays open");
+        press(&mut ui, KeyCode::Esc, later);
+        press(&mut ui, KeyCode::Home, later);
+        ui.update(with(8), later);
+        assert_eq!(ui.rows, ["program:big", "program:mine", "program:busy", LIGHT], "rows hold while the user moves");
+        ui.update(with(8), later + HOLD);
+        assert_eq!(ui.rows, ["program:big", "program:busy", LIGHT]);
+    }
+
+    #[test]
+    fn opening_the_light_programs_brings_them_into_view() {
+        let mut apps: Vec<App> = (0..40).map(|i| app(&format!("program:big{i}"), 900 - i, 0.0)).collect();
+        apps.extend((0..40).map(|i| app(&format!("program:tiny{i:02}"), 9, 0.0)));
+        let (mut ui, now) = started(apps);
+        press(&mut ui, KeyCode::End, now);
+        assert!(!screen(&mut ui, 100, 30).contains("tiny"));
+        press(&mut ui, KeyCode::Enter, now);
+        let text = screen(&mut ui, 100, 30);
+        assert!(text.contains("▸ 40 light apps") && text.contains("tiny00") && text.contains("tiny10"), "{text}");
+    }
+
+    #[test]
+    fn a_wide_screen_lists_the_light_programs_beside() {
+        let (mut ui, now) = started(mixed());
+        ui.labels.insert("program:a".into(), Label { name: "Clock".into(), ..Default::default() });
+        press(&mut ui, KeyCode::End, now);
+        let text = screen(&mut ui, 160, 40);
+        let beside = |name: &str| text.lines().any(|l| l.contains(name) && l.contains("9 MB"));
+        assert!(text.contains("What is inside") && beside("Clock"), "{text}");
     }
 
     #[test]
@@ -1061,6 +1229,14 @@ pub mod tests {
     }
 
     #[test]
+    fn a_suggestion_can_point_at_a_light_program() {
+        let (mut ui, now) = diagnosed(mixed(), vec![tip("program:a", Advice::Close, "y")]);
+        press(&mut ui, KeyCode::Enter, now);
+        ui.update(reading(mixed()), now + HOLD * 2);
+        assert_eq!((&ui.view, ui.selected.as_deref()), (&View::Detail, Some("program:a")));
+    }
+
+    #[test]
     fn a_suggestion_for_a_program_that_ended_does_nothing() {
         let (mut ui, now) = diagnosed(
             vec![app("program:a", 300, 0.0), app("program:b", 9, 0.0)],
@@ -1256,7 +1432,7 @@ pub mod tests {
     fn a_program_keeps_its_cpu_history_only_while_it_runs() {
         let (mut ui, now) = started(vec![app("program:a", 10, 1.0), app("program:b", 9, 2.0)]);
         ui.update(reading(vec![app("program:a", 10, 3.0)]), now);
-        assert_eq!(ui.history.apps.keys().collect::<Vec<_>>(), ["program:a"]);
+        assert!(!ui.history.apps.contains_key("program:b"));
         assert_eq!(ui.history.apps["program:a"], [1.0, 3.0]);
     }
 

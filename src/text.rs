@@ -40,6 +40,9 @@ pub struct Text {
     pub kind_program: &'static str,
     pub in_swap: &'static str,
     pub in_folder: &'static str,
+    pub light: &'static str,
+    pub light_closed: &'static str,
+    pub light_open: &'static str,
 
     // The detail.
     pub if_closed: &'static str,
@@ -86,6 +89,8 @@ pub struct Text {
 
     // What a key does.
     pub key_details: &'static str,
+    pub key_show: &'static str,
+    pub key_hide: &'static str,
     pub key_diagnose: &'static str,
     pub key_close: &'static str,
     pub key_help: &'static str,
@@ -234,6 +239,9 @@ static EN: Text = Text {
     kind_program: "Program",
     in_swap: "{}% in swap",
     in_folder: "{}% in {}",
+    light: "{} light apps",
+    light_closed: "Up to 10 MB each. Enter shows them.",
+    light_open: "Up to 10 MB each. Enter hides them.",
 
     if_closed: "If you close it",
     inside: "What is inside",
@@ -276,6 +284,8 @@ static EN: Text = Text {
     already_closed: "already closed",
 
     key_details: "details",
+    key_show: "show",
+    key_hide: "hide",
     key_diagnose: "diagnose",
     key_close: "close",
     key_help: "help",
@@ -400,6 +410,9 @@ static PT_BR: Text = Text {
     kind_program: "Programa",
     in_swap: "{}% no swap",
     in_folder: "{}% em {}",
+    light: "{} leves",
+    light_closed: "Até 10 MB cada um. Enter mostra todos.",
+    light_open: "Até 10 MB cada um. Enter esconde.",
 
     if_closed: "Se você fechar",
     inside: "O que tem dentro",
@@ -442,6 +455,8 @@ static PT_BR: Text = Text {
     already_closed: "já foi fechado",
 
     key_details: "detalhes",
+    key_show: "mostrar",
+    key_hide: "esconder",
     key_diagnose: "diagnóstico",
     key_close: "fechar",
     key_help: "ajuda",
@@ -566,6 +581,9 @@ static ES: Text = Text {
     kind_program: "Programa",
     in_swap: "{}% en swap",
     in_folder: "{}% en {}",
+    light: "{} ligeros",
+    light_closed: "Menos de 10 MB. Enter los muestra.",
+    light_open: "Menos de 10 MB. Enter los oculta.",
 
     if_closed: "Si lo cierras",
     inside: "Qué hay dentro",
@@ -608,6 +626,8 @@ static ES: Text = Text {
     already_closed: "ya se cerró",
 
     key_details: "detalles",
+    key_show: "mostrar",
+    key_hide: "ocultar",
     key_diagnose: "diagnóstico",
     key_close: "cerrar",
     key_help: "ayuda",
