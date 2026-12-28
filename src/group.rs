@@ -359,8 +359,11 @@ fn after_flags<'a>(words: &[&'a str], with_value: &[&str]) -> Option<&'a str> {
     None
 }
 
-/// `index.js` says nothing, so use the closest folder that does.
+/// `index.js` says nothing, so use the package it is in, or the closest folder that says something.
 fn script_name(path: &str) -> String {
+    if let Some(package) = package_name(path) {
+        return package.to_string();
+    }
     const GENERIC: [&str; 9] = ["index", "main", "server", "app", "cli", "__main__", "start", "run", "server.bundle"];
     const FOLDERS: [&str; 8] = ["dist", "src", "bin", "build", "lib", "out", "node", "server"];
     let name = basename(path);
@@ -378,6 +381,13 @@ fn script_name(path: &str) -> String {
         }
     }
     name.to_string()
+}
+
+/// `…/node_modules/@playwright/mcp/cli.js` gives `@playwright/mcp`. A link such as `.bin/vite` has the name of the tool.
+fn package_name(path: &str) -> Option<&str> {
+    let (_, inside) = path.rsplit_once("node_modules/")?;
+    let (end, _) = inside.match_indices('/').nth(usize::from(inside.starts_with('@')))?;
+    Some(&inside[..end]).filter(|name| !name.starts_with('.'))
 }
 
 fn parts(members: &[&Proc], roots: &[&Proc]) -> Vec<Part> {
@@ -640,6 +650,11 @@ mod tests {
             (&["nginx: worker process", ""], "nginx", "nginx"),
             (&["/usr/bin/node", "/srv/billing/dist/index.js"], "node", "billing"),
             (&["/usr/bin/python3", "/home/ana/main.py"], "python3", "main.py"),
+            // A package says more than the script inside it.
+            (&["/usr/bin/node", "/srv/x/node_modules/playwright-core/lib/cliDaemon.js"], "node", "playwright-core"),
+            (&["/usr/bin/node", "/srv/x/node_modules/@playwright/mcp/cli.js", "--isolated"], "node", "@playwright/mcp"),
+            (&["/usr/bin/node", "/srv/x/node_modules/a/node_modules/b/x.js"], "node", "b"),
+            (&["/usr/bin/node", "node_modules/tool.js"], "node", "tool.js"),
         ];
         for (args, comm, want) in cases {
             let apps = run(vec![p(600, 900, comm, args, &format!("{APP}run-9.scope"))]);
@@ -703,7 +718,7 @@ mod tests {
                 ("extension:ms-python.vscode-pylance", 1800),
                 ("window", 400),
                 ("main", 200),
-                ("tsserver.js", 150),
+                ("typescript", 150),
                 ("extension", 30)
             ]
         );
