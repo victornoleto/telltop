@@ -12,12 +12,17 @@ A tool for daily use. The screen has one job: say what weighs on the machine in 
   whole hours or days, so that it rests too.
 - **Only what says something.** Who opened a program shows for what the user typed in a terminal. A menu entry is always
   opened by the desktop and a service by systemd, so there it is left out.
+- **No name rather than a wrong one.** Who reads a name may close that program. When nobody can tell who uses the network,
+  a disk or the graphics card, the speed shows and the name does not.
 - **Short words.** Every text has an English, a Portuguese and a Spanish version, and each has to fit 60 columns.
 
 ## Colour
 
-CPU, memory and disk have a colour each, for their graph, meters and border. Within a card there are four flat steps from
-little to full, with a jump between them that is meant to show, as in btop.
+CPU, memory and disk have a colour each, for their graph, meters and border. The network is a guest on the border of the
+disk. The GPU is one in two places, with a number in the title of the CPU and a meter below the swap, and on a machine
+without a GPU neither shows.
+
+Within a card there are four flat steps from little to full, with a jump between them that is meant to show, as in btop.
 
 - **More stands out more.** Each step is at least 9 points of lightness (CIE L*) further from the background than the one
   before, also as seen with the common forms of colour blindness. A test checks it for every theme. Hue never carries a
@@ -45,8 +50,11 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
 ## Layout
 
 - One sentence on top: how the machine is doing, from numbers alone. A full swap or a busy CPU is not a problem while no
-  program waits for it. A problem looks like a high weight, and for memory and CPU it names the program that uses the most.
-- Cards below it: CPU, memory, disk. A history graph takes whatever height is left, so no card has a hole.
+  program waits for it. A problem looks like a high weight, and it names the program that uses the most.
+- When all is good, the sentence says who keeps something busy: the CPU, the graphics card, a disk, the network, always in
+  this order. Busy is a quarter of the first two, 10 MB/s of a disk and 1 MB/s of the network. A program is named when it
+  is at least half of that, and only while there is room for the whole of it.
+- Cards below it: CPU, memory, disk and network. A history graph takes whatever height is left, so no card has a hole.
 - Apps below, full width. From 150 columns on, the detail of the selected program sits beside the list.
 - With the detail beside it, the list has 34 columns for an explanation. After it, dimmed, comes one remark, the first of
   these that holds: `unused for 5h`, `43% in swap`, or the part or folder with at least 40% of the memory.
@@ -56,7 +64,8 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
   computed there. A server, a tunnel or a window that was started in a terminal may be in use without any of that.
 - A filter that starts with `:` is about ports. The port then leads the row and is never cut.
 - Programs under 10 MB and 0.5% of CPU share the last row, so that every other row is worth reading. `Enter` shows and
-  hides them, and the filter always finds them.
+  hides them, and the filter always finds them. One that keeps something else busy has a row of its own.
+- The weight of a program is memory and CPU. What else it uses is one line in its detail, without what would read as zero.
 - Numbers are right-aligned. Units stay with the number, because memory mixes MB and GB.
 - Under 60x16 the screen says which size it needs.
 

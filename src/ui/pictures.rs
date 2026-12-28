@@ -4,7 +4,7 @@ use super::tests::{GB, app, english};
 use super::*;
 use crate::ai::Advice;
 use crate::collect::Disk;
-use crate::group::{Kind, Part};
+use crate::group::{Kind, Part, Uses};
 use crate::names::LocalNames;
 use ratatui::style::{Color, Modifier};
 use ratatui::{Terminal, backend::TestBackend};
@@ -87,6 +87,10 @@ fn invented() -> Ui {
     apps[2].openers = vec!["desktop:code".into(), "desktop:org.gnome.Ptyxis".into()];
     let vim = apps.iter_mut().find(|app| app.id == "program:nvim").unwrap();
     vim.unused = Some(4 * 3600);
+    let mb = |mb: f64| mb * 1048576.0;
+    apps[0].uses = Uses { gpu: 3.0, gpu_mem: 214 << 20, ..Default::default() };
+    apps[1].uses = Uses { net: mb(2.6), gpu: 6.0, gpu_mem: 412 << 20, ..Default::default() };
+    apps[2].uses = Uses { net: mb(0.3), disk: mb(1.4), ..Default::default() };
     let editor = "/usr/share/code/code";
     let procs: Vec<Proc> = [
         (4210, 1790, 1.9, "/home/ana/.vscode/extensions/ms-python.vscode-pylance/dist/server.js --stdio"),
@@ -144,6 +148,11 @@ fn invented() -> Ui {
             swap_used: 21 * GB / 10,
             disk_read: wave(5.0, 3.0) * 2.4e7 * noise(90.0),
             disk_write: wave(9.0, 4.0) * 1.6e7 * (0.4 + 0.6 * noise(91.0)),
+            net_in: mb(2.8),
+            net_out: mb(0.2),
+            net: mb(3.0),
+            gpu: Some(13.0),
+            gpu_mem: Some((980 << 20, 6 * GB)),
             disks: vec![
                 Disk { mount: "/".into(), total: 500 * GB, used: 305 * GB },
                 Disk { mount: "/home".into(), total: 900 * GB, used: 210 * GB },

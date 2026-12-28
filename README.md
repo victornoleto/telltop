@@ -5,7 +5,7 @@ A system monitor for Linux that says what your programs are, in plain language.
 Other monitors list hundreds of processes called `node`, `python3` or `chrome`. telltop groups them into the programs you
 know, says what each one does, how much it weighs and what you lose by closing it.
 
-![telltop: a sentence on top says that all is good and which program uses the CPU. Below it, graphs of CPU, memory and disk. Then a list of programs with a plain explanation, memory, CPU and weight in words, and beside it the detail of the selected one: what you lose by closing it, how much of it is in swap, what is inside and its processes](docs/list.png)
+![telltop: a sentence on top says that all is good and which programs use the CPU and the network. Below it, graphs of CPU, memory and disk, with the use of the graphics card and the speed of the network. Then a list of programs with a plain explanation, memory, CPU and weight in words, and beside it the detail of the selected one: what you lose by closing it, how much of it is in swap, its share of the graphics card, what is inside and its processes](docs/list.png)
 
 ## Install
 
@@ -32,8 +32,10 @@ The first start asks for your language and which AI to use, if any.
 
 ## What it does
 
-- **Says how the machine is doing.** One sentence on top: all is good, or what holds it back, memory, disk or CPU. For
-  memory and CPU it names the program that uses the most.
+- **Says how the machine is doing.** One sentence on top: all is good, or what holds it back, memory, disk or CPU, and
+  which program uses the most of it.
+- **Says who keeps it busy.** A download, a copy, a game: while the network, a disk or the graphics card is busy, the
+  sentence names the program behind it. Without root.
 - **Programs, not processes.** Thirty Chrome processes are one line. Open it to see what is inside: tabs, extensions,
   helpers, the folder of each session of a terminal program, and every process with its PID. What weighs almost nothing
   shares one row.
@@ -48,12 +50,13 @@ The first start asks for your language and which AI to use, if any.
   Codex CLI, the Claude API, OpenRouter, OpenAI or a local Ollama. It is off until you choose one.
 - **Closes programs safely.** It says what you lose, asks first, and refuses what would take your session down.
 - **Three languages.** English, português and español, for the screen and for the explanations.
-- **Light.** 8 MB of memory and 0.7% of one CPU thread, with 580 processes and a refresh every 2 seconds.
+- **Light.** 8 MB of memory and 0.9% of one CPU thread, with 550 processes and a refresh every 2 seconds. It takes 1.5%
+  while it looks for who uses the network.
 
 From 150 columns on, the detail of the selected program stays beside the list, as above. On a smaller terminal, or to pick
 one of its processes, press `Enter`:
 
-![The detail of Claude Code: what it is, what is lost by closing it, that it has been running for 6 hours and was opened in VS Code and in a terminal, its ports, its sessions by folder, one of them unused for 5 hours, and its processes](docs/detail.png)
+![The detail of Claude Code: what it is, what is lost by closing it, that it has been running for 6 hours and was opened in VS Code and in a terminal, its ports, how fast it uses the disk and the network, its sessions by folder, one of them unused for 5 hours, and its processes](docs/detail.png)
 
 With an AI, press `a` to ask what would make a difference:
 
@@ -155,9 +158,10 @@ knows are not asked about at all.
 ### What is sent
 
 Names of programs, services, container images, extensions and scripts, the path of programs installed by the system, and,
-for a diagnosis, how much each one uses, how long it has been running and for how long it has been unused. **Never**
-command line arguments, environment variables, the folders that programs work in, their ports, where you opened them,
-container names, window titles or your user, home folder and machine names. `telltop --show-prompt` prints all of it.
+for a diagnosis, how much each one uses of memory, CPU, network, disk and graphics card, how long it has been running and
+for how long it has been unused. **Never** command line arguments, environment variables, the folders that programs work
+in, their ports, the addresses they connect to, where you opened them, container names, window titles or your user, home
+folder and machine names. `telltop --show-prompt` prints all of it.
 
 A script is known by the name of its package, file or folder, so the name of a project can be sent when it is running on
 its own.
@@ -173,7 +177,13 @@ its own.
 
 - Linux only.
 - Browser tabs have no title outside the browser, so they are counted and not named.
-- Ports are TCP only, and take the `ss` command, which current distributions come with.
+- Ports, and who uses the network, are known for TCP only, and take the `ss` command, which current distributions come
+  with. Calls and much of the video in a browser go another way. Then the speed shows and nobody is named, as for the
+  traffic of containers.
+- An Intel or AMD graphics card only tells about your own programs. AMD is read in the way that the kernel documents, but
+  nobody has checked it on a real card yet: [say what you see](https://github.com/victornoleto/telltop/issues).
+- An NVIDIA card is asked through `nvidia-smi`, every 10 seconds and only while it is awake, so that it can sleep. When
+  that takes more than a second, telltop leaves the card alone until the next start.
 - Memory of other users' processes is an estimate, because the kernel hides the exact figure.
 - The list adds up to less than the memory in use, because some of it belongs to no program, such as files in `/dev/shm`.
 - Where swap is compressed memory (zram, as in Fedora), closing a program gives back less than its number.

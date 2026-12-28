@@ -22,7 +22,9 @@ The screen never waits for the other two.
 | `src/collect.rs` | reads `/proc`, `/sys` and cgroups into a `Snapshot` |
 | `src/group.rs` | turns processes into programs, and programs into parts |
 | `src/names.rs` | names already on the machine: `.desktop` files, systemd descriptions, `docker ps` |
-| `src/sockets.rs` | which program listens on which port |
+| `src/sockets.rs` | which program listens on which port, and which one uses the network |
+| `src/disk.rs` | which program uses the disks |
+| `src/gpu.rs` | how busy the graphics cards are, and with which programs |
 | `src/catalog.rs` | what common programs are, and what is lost by closing them |
 | `src/ai/` | what is sent, how the answer is checked, the cache, and the providers |
 | `src/actions.rs` | what may be closed, and how |
@@ -42,6 +44,19 @@ that too. The kernel has what `/proc/meminfo` says that it holds and cannot give
 enough to find the service. Docker holds the ports of its containers, so `docker ps` says whose they are. Asking takes
 about 35 ms, so it happens every 30 seconds, and with every reading while the filter is about ports.
 
+**Network.** `ss` also says how much each TCP connection has moved. It is asked with every third reading, and only while
+the network cards move more than 1 MB/s. When the connections add up to much more than went through the cards, some of it
+never left the machine. Nothing says which part, so nobody is named.
+
+**Disk.** `/proc/PID/io` for the processes of the user, and `io.stat` for services and containers, only from 10 MB/s on.
+When a process ends, the kernel adds all that it moved to its parent. That is taken off again, or a shell would be blamed
+for the copy that has just ended.
+
+**Graphics card.** Intel and AMD cards say in `/proc/PID/fdinfo` for how long each program kept them working. For NVIDIA
+there is `nvidia-smi`, asked every 10 seconds and never while the card sleeps, because a question wakes it up.
+
+A command that is asked again and again gets one second. If it fails, telltop does without it until the next start.
+
 **Unused.** The times of `/dev/pts/N` are those of the last key that a program read there and of the last thing it wrote.
 They only mean something for a program that waits for keys: one in front of its terminal, which hands over each key and not
 whole lines.
@@ -49,8 +64,8 @@ whole lines.
 ## Rules that do not bend
 
 - The AI returns text. Nothing in `src/ai/` can act on the machine.
-- Argument values, environment, working folders, ports, who opened a program, and user, home and host names never leave the
-  machine. Tests check it.
+- Argument values, environment, working folders, ports, network addresses, who opened a program, and user, home and host
+  names never leave the machine. Tests check it.
 - Text from processes and from the AI goes through `clean` before it reaches the terminal.
 - A signal goes to a process pinned by PID and start time, never to a PID alone.
 
