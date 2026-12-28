@@ -1,6 +1,6 @@
 //! Draws the state in `mod.rs`. Layout rules are in DESIGN.md.
 
-use super::format::{clean, fit, graph, hanging, lasted, listed, size, speed};
+use super::format::{clean, fit, graph, hanging, in_hours, lasted, listed, size, speed};
 use super::headline::{State, headline};
 use super::{Answer, Closing, Diagnosing, LIGHT, Sort, Stage, Theme, Tone, Ui, View, menu, processes};
 use crate::actions::{Reason, Verdict};
@@ -446,11 +446,6 @@ fn remark(app: &App, ui: &Ui) -> Option<String> {
         return Some(fill(ui.text.in_swap, &[&format!("{share:.0}")]));
     }
     main_part(app, ui)
-}
-
-/// Without the minutes, so that the text rests.
-fn in_hours(seconds: u64) -> String {
-    lasted(seconds - seconds % 3600)
 }
 
 /// `52% vscode-pylance`, or `88% in my-project`, when one part explains most of the memory.

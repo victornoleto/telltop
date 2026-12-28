@@ -12,7 +12,7 @@ use crate::config::{Connection, Provider};
 use crate::group::{App, Kind, Part, Proc};
 use crate::names::Label;
 use crate::text::{Text, fill};
-use crate::ui::{Reading, clean, fit};
+use crate::ui::{Reading, clean, fit, in_hours, lasted, size};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -291,7 +291,6 @@ pub fn diagnose_prompt(
     language: &str,
 ) -> (String, Vec<String>) {
     let s = &reading.snapshot;
-    let mb = |bytes: u64| bytes >> 20;
     let percent = |part: u64, all: u64| (100.0 * part as f64 / all.max(1) as f64).round();
     let tenth = |n: f64| (n * 10.0).round() / 10.0;
     let mut apps: Vec<&App> = reading.apps.iter().collect();
@@ -310,11 +309,14 @@ pub fn diagnose_prompt(
             json!({
                 "id": i.to_string(),
                 "name": redact(name, owner),
-                "memory_mb": mb(app.mem),
+                // As the screen shows them, so that the answer does not name another number than the list.
+                "memory": size(app.mem),
                 "memory_percent": percent(app.mem, s.mem_total),
-                "swap_mb": mb(app.swap),
+                "in_swap": size(app.swap),
                 "cpu_percent": tenth(app.cpu),
                 "processes": app.pids.len(),
+                "running_for": lasted(app.age),
+                "untouched_for": app.untouched.map(in_hours),
                 "heaviest_part": heaviest.map(|part| json!({
                     "name": redact(part.key.trim_start_matches("extension:"), owner),
                     "percent_of_program": percent(part.mem, app.parts.iter().map(|p| p.mem).sum()),
@@ -323,9 +325,9 @@ pub fn diagnose_prompt(
         })
         .collect();
     let machine = json!({
-        "memory_total_mb": mb(s.mem_total),
-        "memory_used_mb": mb(s.mem_used),
-        "swap_used_mb": mb(s.swap_used),
+        "memory_total": size(s.mem_total),
+        "memory_used": size(s.mem_used),
+        "swap_used": size(s.swap_used),
         "time_waiting_for_memory_percent": tenth(s.mem_pressure.into()),
         "cpu_percent": s.cpu.round(),
         "time_waiting_for_cpu_percent": tenth(s.cpu_pressure.into()),
@@ -339,7 +341,8 @@ pub fn diagnose_prompt(
         - suggestions: up to three, only when they would make a difference the user can feel. None is a good answer.\n\
         \x20 id: the program. action: close, restart or keep. why: one sentence, up to 140 characters, with the number behind it.\n\
         Waiting near 0 means that no program is held back: memory in use is not a problem by itself.\n\
-        memory_mb of a program includes swap_mb, the part that it has not used for a while and that sits on disk.\n\
+        memory of a program includes in_swap, the part that it has not used for a while and that sits on disk.\n\
+        untouched_for: the user has not typed in its terminal for this long, and it is at rest. It may be forgotten.\n\
         cpu_percent is a share of the whole machine.\n\n\
         {machine}"
     );
@@ -443,7 +446,8 @@ pub mod tests {
         procs[0].comm = "systemd".into();
         procs[2].swap = 700 * MB;
         for (pid, folder) in [(36, "~/clients/acme"), (37, "/srv/secret-plan")] {
-            procs.iter_mut().find(|p| p.pid == pid).unwrap().cwd = Some(folder.into());
+            let session = procs.iter_mut().find(|p| p.pid == pid).unwrap();
+            (session.cwd, session.age, session.untouched) = (Some(folder.into()), 22_320, Some(18_600));
         }
         let apps = group(&procs, &HashMap::new());
         let snapshot = Snapshot {
@@ -527,9 +531,6 @@ pub mod tests {
         for private in ["acme", "hunter2", "ana", "secret-plan", "clients"] {
             assert!(!prompt.to_lowercase().contains(private), "{private:?} leaked in\n{prompt}");
         }
-        assert!(prompt.contains("1100"), "memory in MB: {prompt}");
-        assert!(prompt.contains("\"swap_mb\":700"), "or it would look like memory in use: {prompt}");
-        assert!(prompt.contains("\"time_waiting_for_disk_percent\":61.5"), "{prompt}");
 
         let tip = |id: &str, action: &str| json!({"id": id, "action": action, "why": "Pesa\u{7} muito."});
         let answer = json!({"summary": "Tudo bem.", "suggestions": [tip("77", "close"), tip("1", "close"), tip("0", "keep"), tip("2", "restart"), tip("3", "close")]});
@@ -541,6 +542,58 @@ pub mod tests {
         );
         let odd = json!({"summary": "x", "suggestions": [tip("0", "rm -rf /")]});
         assert!(read_diagnosis(&odd, &ids).is_none(), "an unknown action is not an action");
+    }
+
+    #[test]
+    fn a_diagnosis_gets_the_numbers_of_the_screen_and_nothing_else() {
+        let (prompt, ids) = diagnose_prompt(&reading(), &HashMap::new(), &owner(), "en");
+        let machine: Value = serde_json::from_str(&prompt[prompt.find('{').unwrap()..]).unwrap();
+        let programs = machine["heaviest_programs"].as_array().unwrap();
+        let of = |id: &str, field: &str| programs[ids.iter().position(|known| known == id).unwrap()][field].clone();
+        let editor = "desktop:com.example.Editor";
+        assert_eq!((of(editor, "memory"), of(editor, "in_swap")), (json!("1.1 GB"), json!("700 MB")));
+        assert_eq!(of(editor, "untouched_for"), Value::Null);
+        assert_eq!(of("program:agent", "running_for"), "6h 12min");
+        assert_eq!(of("program:agent", "untouched_for"), "5h");
+        assert_eq!(machine["time_waiting_for_disk_percent"], 61.5);
+
+        // A folder, a port or who opened a program stays here, so a new field has to be a decision.
+        let fields = |value: &Value| {
+            let mut fields: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+            fields.sort();
+            fields
+        };
+        for program in programs {
+            assert_eq!(
+                fields(program),
+                [
+                    "cpu_percent",
+                    "heaviest_part",
+                    "id",
+                    "in_swap",
+                    "memory",
+                    "memory_percent",
+                    "name",
+                    "processes",
+                    "running_for",
+                    "untouched_for"
+                ]
+            );
+        }
+        assert_eq!(
+            fields(&machine),
+            [
+                "cpu_percent",
+                "heaviest_programs",
+                "memory_total",
+                "memory_used",
+                "swap_used",
+                "threads",
+                "time_waiting_for_cpu_percent",
+                "time_waiting_for_disk_percent",
+                "time_waiting_for_memory_percent"
+            ]
+        );
     }
 
     #[test]

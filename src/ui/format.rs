@@ -34,6 +34,11 @@ pub fn lasted(seconds: u64) -> String {
     }
 }
 
+/// `5h` or `3d 4h`, for a text that rests while the minutes go by.
+pub fn in_hours(seconds: u64) -> String {
+    lasted(seconds - seconds % 3600)
+}
+
 /// `80, 443 and 8080`, or the first two and how many more there are.
 pub fn listed(items: &[String], t: &Text) -> String {
     match items {

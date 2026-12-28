@@ -9,7 +9,7 @@ mod pictures;
 mod theme;
 
 pub use draw::draw;
-pub use format::{clean, fit, size};
+pub use format::{clean, fit, in_hours, lasted, size};
 pub use headline::headline;
 pub use theme::{Theme, Tone};
 
