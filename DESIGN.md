@@ -12,16 +12,22 @@ A tool for daily use. The screen has one job: say what weighs on the machine in 
 
 ## Colour
 
-Blue to amber, which stays apart in the common forms of colour blindness. Never red against green.
+CPU, memory and disk have a colour each, for their graph, meters and border. Within a card there are four flat steps from
+little to full, with a jump between them that is meant to show, as in btop.
 
-| Role | Truecolor | 16 colours |
-| --- | --- | --- |
-| Accent, low | `#6C9BD2` | cyan |
-| Medium | `#D9A441` | yellow |
-| High | `#F2C94C`, bold | yellow, bold |
-| Secondary text | default, dim | default, dim |
+- **Lighter is more.** Each step is at least 9 points of lightness (CIE L*) away from the one before, also as seen with
+  the common forms of colour blindness. A test checks it. Hue never carries a meaning on its own.
+- The first step is too faint to read, so numbers start at the second.
+- Titles and text use the terminal's own colours. Keys are blue. Dialogs have the colour of the keys as their border.
+- With 16 colours the steps are the terminal's own. `NO_COLOR` turns colour off: heights, lengths and words remain, and
+  the empty part of a meter becomes `·`.
 
-`NO_COLOR` turns colour off.
+## Graphs
+
+- Braille dots, newest on the right. A row has one colour, by its height.
+- A graph one row high (a thread, a program) has one colour per column instead, by its value.
+- Disk reads grow up and writes grow down from the line that says how fast they are.
+- The graph of a program is full at 15% of the machine, where its weight becomes high.
 
 ## Layout
 

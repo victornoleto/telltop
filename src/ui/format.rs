@@ -73,6 +73,27 @@ pub fn graph<'a>(
         .collect()
 }
 
+/// The same graph hanging from the top, for the lower half of a mirrored pair.
+pub fn hanging<'a>(
+    values: impl DoubleEndedIterator<Item = &'a f64>,
+    max: f64,
+    width: usize,
+    height: usize,
+) -> Vec<String> {
+    // Bits of each column of dots, from top to bottom.
+    const COLUMNS: [[u32; 4]; 2] = [[0x01, 0x02, 0x04, 0x40], [0x08, 0x10, 0x20, 0x80]];
+    let flip = |c: char| {
+        let mut dots = 0;
+        for column in COLUMNS {
+            for (from, to) in column.iter().zip(column.iter().rev()) {
+                dots |= if c as u32 & from == 0 { 0 } else { *to };
+            }
+        }
+        char::from_u32(0x2800 + dots).unwrap()
+    };
+    graph(values, max, width, height).iter().rev().map(|row| row.chars().map(flip).collect()).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,5 +128,12 @@ mod tests {
         assert_eq!(graph([100.0, 50.0].iter(), 100.0, 1, 2), ["⡇", "⣿"]);
         assert_eq!(graph([0.1].iter(), 100.0, 1, 1), ["⢀"], "small but not zero");
         assert_eq!(graph([].iter(), 0.0, 2, 1), ["⠀⠀"]);
+    }
+
+    #[test]
+    fn a_hanging_graph_is_the_same_graph_upside_down() {
+        assert_eq!(hanging([50.0].iter(), 100.0, 2, 1), ["⠀⠘"]);
+        assert_eq!(hanging([100.0, 50.0].iter(), 100.0, 1, 2), ["⣿", "⡇"]);
+        assert_eq!(hanging([0.1].iter(), 100.0, 1, 1), ["⠈"], "small but not zero");
     }
 }

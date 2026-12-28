@@ -60,11 +60,14 @@ pub enum Weight {
     High,
 }
 
+/// Percent of the machine from which a program weighs a lot.
+pub const HIGH_CPU: f64 = 15.0;
+
 impl App {
     /// How much this app weighs on a machine with `mem_total` bytes, by whichever of memory and CPU is worse.
     pub fn weight(&self, mem_total: u64) -> Weight {
         let mem = 100.0 * self.mem as f64 / mem_total.max(1) as f64;
-        if mem >= 10.0 || self.cpu >= 15.0 {
+        if mem >= 10.0 || self.cpu >= HIGH_CPU {
             Weight::High
         } else if mem >= 3.0 || self.cpu >= 5.0 {
             Weight::Medium

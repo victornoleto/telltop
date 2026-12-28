@@ -1,15 +1,16 @@
 //! Draws the state in `mod.rs`. Layout rules are in DESIGN.md.
 
-use super::format::{clean, fit, graph, size, speed};
-use super::{Answer, Closing, Diagnosing, Sort, Stage, Theme, Ui, View};
+use super::format::{clean, fit, graph, hanging, size, speed};
+use super::{Answer, Closing, Diagnosing, Sort, Stage, Theme, Tone, Ui, View};
 use crate::actions::Verdict;
 use crate::ai::Advice;
-use crate::group::{App, Kind, Weight};
+use crate::group::{App, HIGH_CPU, Kind, Weight};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
+use std::collections::VecDeque;
 use std::ops::Range;
 
 const MIN_WIDTH: u16 = 60;
@@ -58,100 +59,117 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
     }
 }
 
-fn card<'a>(title: impl Into<Line<'a>>, theme: &Theme) -> Block<'a> {
-    Block::bordered().border_type(BorderType::Rounded).border_style(theme.dim()).title(title)
+fn card<'a>(title: impl Into<Line<'a>>, border: Style) -> Block<'a> {
+    Block::bordered().border_type(BorderType::Rounded).border_style(border).title(title)
 }
 
-/// `■■■■······`: length says how much, with or without colour.
-fn meter(percent: f64, width: usize, style: Style, theme: &Theme) -> [Span<'static>; 2] {
+/// `■■■■······`: length says how much. Each block has the colour of its place on the scale.
+fn meter(percent: f64, width: usize, tone: Tone, theme: &Theme) -> Vec<Span<'static>> {
     let filled = (percent / 100.0 * width as f64).round() as usize;
     // One block for anything that does not read as 0%.
     let filled = if percent >= 0.5 { filled.clamp(1.min(width), width) } else { 0 };
-    [Span::styled("■".repeat(filled), style), Span::styled("·".repeat(width - filled), theme.dim())]
+    let (empty, style) = theme.empty();
+    let mut spans: Vec<Span> =
+        (0..filled).map(|i| Span::styled("■", theme.step(tone, i as f64 / width as f64))).collect();
+    spans.push(Span::styled(empty.repeat(width - filled), style));
+    spans
 }
 
 /// `label ■■■■···· 35%` over the whole width.
-fn meter_line(label: &str, label_width: usize, percent: f64, width: usize, theme: &Theme) -> Line<'static> {
+fn meter_line(label: &str, label_width: usize, percent: f64, width: usize, tone: Tone, theme: &Theme) -> Line<'static> {
     let mut spans = vec![Span::raw(format!("{:<label_width$} ", fit(label, label_width)))];
-    spans.extend(meter(percent, width.saturating_sub(label_width + 6), theme.level(percent), theme));
-    spans.push(Span::raw(format!(" {percent:>3.0}%")));
+    spans.extend(meter(percent, width.saturating_sub(label_width + 6), tone, theme));
+    spans.push(Span::styled(format!(" {percent:>3.0}%"), theme.number(tone, percent / 100.0)));
     Line::from(spans)
 }
 
+/// Each row has the colour of its height.
 fn plot<'a>(
     values: impl DoubleEndedIterator<Item = &'a f64>,
     max: f64,
     area: Rect,
+    tone: Tone,
     theme: &Theme,
-) -> Paragraph<'static> {
+) -> Vec<Line<'static>> {
     let rows = graph(values, max, area.width as usize, area.height as usize);
-    Paragraph::new(rows.into_iter().map(Line::from).collect::<Vec<_>>()).style(theme.accent())
+    let height = rows.len() as f64;
+    let colour = |i: usize| theme.step(tone, 1.0 - (i as f64 + 0.5) / height);
+    rows.into_iter().enumerate().map(|(i, row)| Line::styled(row, colour(i))).collect()
+}
+
+/// One row of CPU history. Too low to show a height in colour, so each column has the colour of its value.
+fn spark(values: &VecDeque<f64>, max: f64, width: usize, theme: &Theme) -> Vec<Span<'static>> {
+    let row = graph(values.iter(), max, width, 1).remove(0);
+    let newest = values.iter().rev().copied().chain(std::iter::repeat(0.0)).take(width * 2).collect::<Vec<_>>();
+    row.chars()
+        .zip(newest.rchunks(2))
+        .map(|(dots, pair)| {
+            // A baseline where nothing happened, so that the graph has a place before it has a shape.
+            if dots == '\u{2800}' {
+                return Span::styled("⣀", theme.empty().1);
+            }
+            Span::styled(dots.to_string(), theme.step(Tone::Cpu, pair[0].max(pair[1]) / max))
+        })
+        .collect()
 }
 
 fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let s = &ui.reading.snapshot;
     let mut title = vec![Span::styled(format!(" CPU {:.0}% ", s.cpu), theme.title())];
     if let Some(temp) = s.temp {
-        title.push(Span::raw(format!(" {temp:.0}°C ")));
+        // From a cool idle to where processors slow themselves down.
+        title.push(Span::styled(format!(" {temp:.0}°C "), theme.number(Tone::Cpu, (temp - 30.0) / 70.0)));
     }
-    let mut block = card(title, theme);
+    let mut block = card(title, theme.border(Tone::Cpu));
     if s.cpu_pressure >= 10.0 {
         block = block.title_bottom(format!(" programs waited for CPU {:.0}% of the time ", s.cpu_pressure));
     }
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
 
-    // Numbered meters when they fit in half of the card, one bar per thread otherwise.
-    const CELL: usize = 14;
+    // Numbered histories when they fit beside the graph, one bar per thread otherwise.
     let rows = inner.height as usize;
     let columns = s.cores.len().div_ceil(rows.max(1));
-    if columns * CELL <= inner.width as usize * 6 / 10 {
-        let [left, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Length((columns * CELL) as u16)])
+    let cell = [20, 18, 15].into_iter().find(|cell| columns * cell <= inner.width as usize * 6 / 10);
+    if let Some(cell) = cell {
+        let [left, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Length((columns * cell) as u16)])
             .spacing(1)
             .areas(inner);
         let lines: Vec<Line> = (0..rows)
             .map(|row| {
-                let cells = s.cores.iter().enumerate().skip(row).step_by(rows);
-                Line::from_iter(cells.flat_map(|(i, percent)| {
-                    let [on, off] = meter(*percent, 4, theme.level(*percent), theme);
-                    [Span::styled(format!("{i:>3} "), theme.dim()), on, off, Span::raw(format!(" {percent:>3.0}% "))]
+                let cells = s.cores.iter().zip(&ui.history.cores).enumerate().skip(row).step_by(rows);
+                Line::from_iter(cells.flat_map(|(i, (percent, history))| {
+                    let mut spans = vec![Span::styled(format!("{i:>3} "), theme.dim())];
+                    spans.extend(spark(history, 100.0, cell - 10, theme));
+                    spans.push(Span::styled(format!(" {percent:>3.0}% "), theme.number(Tone::Cpu, percent / 100.0)));
+                    spans
                 }))
             })
             .collect();
-        frame.render_widget(plot(ui.history.cpu.iter(), 100.0, left, theme), left);
+        frame.render_widget(Paragraph::new(plot(ui.history.cpu.iter(), 100.0, left, Tone::Cpu, theme)), left);
         frame.render_widget(Paragraph::new(lines), right);
     } else {
-        let bars: Vec<char> =
-            s.cores.iter().map(|p| ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][(p / 12.6) as usize % 8]).collect();
+        let bar = |percent: &f64| {
+            let bar = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][(percent / 12.6) as usize % 8];
+            Span::styled(bar, theme.number(Tone::Cpu, percent / 100.0))
+        };
         let label = "Threads ";
         let width = (inner.width as usize).saturating_sub(label.len()).max(1);
-        let lines: Vec<Line> = bars
+        let lines: Vec<Line> = s
+            .cores
             .chunks(width)
             .take(rows / 2)
             .enumerate()
-            .map(|(i, bars)| {
-                Line::from(format!("{:8}{}", if i == 0 { label } else { "" }, bars.iter().collect::<String>()))
+            .map(|(i, cores)| {
+                let label = Span::raw(format!("{:8}", if i == 0 { label } else { "" }));
+                Line::from_iter(std::iter::once(label).chain(cores.iter().map(bar)))
             })
             .collect();
         let [top, bottom] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(lines.len() as u16)]).areas(inner);
-        frame.render_widget(plot(ui.history.cpu.iter(), 100.0, top, theme), top);
+        frame.render_widget(Paragraph::new(plot(ui.history.cpu.iter(), 100.0, top, Tone::Cpu, theme)), top);
         frame.render_widget(Paragraph::new(lines), bottom);
     }
-}
-
-/// Fixed lines on top, history in whatever height is left.
-fn lines_and_plot<'a>(
-    frame: &mut Frame,
-    area: Rect,
-    lines: Vec<Line<'static>>,
-    values: impl DoubleEndedIterator<Item = &'a f64>,
-    max: f64,
-    theme: &Theme,
-) {
-    let [top, bottom] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1)]).areas(area);
-    frame.render_widget(Paragraph::new(lines), top);
-    frame.render_widget(plot(values, max, bottom, theme), bottom);
 }
 
 fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
@@ -161,7 +179,7 @@ fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     if title.len() + 2 > area.width as usize {
         title = format!(" Memory {:.0} of {:.0} GB ", gb(s.mem_used), gb(s.mem_total));
     }
-    let mut block = card(Span::styled(title, theme.title()), theme);
+    let mut block = card(Span::styled(title, theme.title()), theme.border(Tone::Memory));
     if s.mem_pressure >= 1.0 {
         block = block.title_bottom(format!(" waited {:.0}% ", s.mem_pressure));
     }
@@ -169,40 +187,50 @@ fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     frame.render_widget(block, area);
     let percent = |used: u64, total: u64| 100.0 * used as f64 / total.max(1) as f64;
     let width = inner.width as usize;
-    let mut lines = vec![meter_line("Used", 4, percent(s.mem_used, s.mem_total), width, theme)];
+    let mut lines = vec![meter_line("Used", 4, percent(s.mem_used, s.mem_total), width, Tone::Memory, theme)];
     if s.swap_total > 0 {
-        lines.push(meter_line("Swap", 4, percent(s.swap_used, s.swap_total), width, theme));
+        lines.push(meter_line("Swap", 4, percent(s.swap_used, s.swap_total), width, Tone::Memory, theme));
     }
-    lines_and_plot(frame, inner, lines, ui.history.mem.iter(), 100.0, theme);
+    let [top, bottom] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1)]).areas(inner);
+    frame.render_widget(Paragraph::new(lines), top);
+    frame.render_widget(Paragraph::new(plot(ui.history.mem.iter(), 100.0, bottom, Tone::Memory, theme)), bottom);
 }
 
 fn disk_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let s = &ui.reading.snapshot;
-    let block = card(Span::styled(" Disk ", theme.title()), theme);
+    let block = card(Span::styled(" Disk ", theme.title()), theme.border(Tone::Disk));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
     let width = inner.width as usize;
-    let shown = s.disks.iter().take((inner.height as usize).saturating_sub(2).max(1));
+    // Room for the speeds, with a row of graph above and below.
+    let shown = s.disks.iter().take((inner.height as usize).saturating_sub(3).max(1));
     let label = shown.clone().map(|d| d.mount.len()).max().unwrap_or(1).min(width / 3);
-    let mut lines: Vec<Line> = shown
-        .map(|d| meter_line(&d.mount, label, 100.0 * d.used as f64 / d.total.max(1) as f64, width, theme))
-        .collect();
+    let percent = |used: u64, total: u64| 100.0 * used as f64 / total.max(1) as f64;
+    let mut lines: Vec<Line> =
+        shown.map(|d| meter_line(&d.mount, label, percent(d.used, d.total), width, Tone::Disk, theme)).collect();
+
+    // Reads grow up and writes grow down from the line that says how fast they are.
+    let rows = (inner.height as usize).saturating_sub(lines.len() + 1);
+    let (up, down) = (rows.div_ceil(2), rows / 2);
+    let peak = ui.history.read.iter().chain(&ui.history.write).copied().fold(1048576.0, f64::max);
+    let above = Rect { height: up as u16, ..inner };
+    lines.extend(plot(ui.history.read.iter(), peak, above, Tone::Disk, theme));
     let (read, write) = (speed(s.disk_read), speed(s.disk_write));
-    let long = format!("Read {read}  Write {write}");
-    lines.push(Line::from(if long.len() <= width {
-        long
-    } else {
-        format!("R {}  W {write}", read.trim_end_matches(" MB/s"))
-    }));
-    let peak = ui.history.disk.iter().copied().fold(1048576.0, f64::max);
-    lines_and_plot(frame, inner, lines, ui.history.disk.iter(), peak, theme);
+    let read = read.trim_end_matches(" MB/s");
+    let long = format!("↑ read {read}  ↓ write {write}");
+    let short = format!("↑ {read}  ↓ {write}");
+    lines.push(Line::styled(if Span::raw(&long).width() <= width { long } else { short }, theme.dim()));
+    for (i, row) in hanging(ui.history.write.iter(), peak, width, down).into_iter().enumerate() {
+        lines.push(Line::styled(row, theme.step(Tone::Disk, (i as f64 + 0.5) / down as f64)));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 fn keys(pairs: &[(&'static str, &'static str)], theme: &Theme) -> Line<'static> {
     let mut spans = vec![Span::raw(" ")];
     for (i, (key, what)) in pairs.iter().enumerate() {
         spans.push(Span::styled(*key, theme.key()));
-        spans.push(Span::raw(format!(" {what}{}", if i + 1 < pairs.len() { "  " } else { " " })));
+        spans.push(Span::styled(format!(" {what}{}", if i + 1 < pairs.len() { "  " } else { " " }), theme.dim()));
     }
     Line::from(spans)
 }
@@ -216,6 +244,8 @@ fn keys_within(width: usize, pairs: &[(&'static str, &'static str)], theme: &The
 struct Columns {
     name: usize,
     what: usize,
+    /// CPU history, 0 when the explanation needs the room more.
+    spark: usize,
 }
 
 const MEM: usize = 8;
@@ -225,9 +255,10 @@ const GAP: usize = 2;
 
 impl Columns {
     fn for_width(width: usize) -> Self {
-        let free = width.saturating_sub(2 + MEM + CPU + WEIGHT + 4 * GAP);
+        let spark = if width >= 90 { 6 } else { 0 };
+        let free = width.saturating_sub(2 + MEM + spark + CPU + WEIGHT + 4 * GAP);
         let name = (free * 3 / 10).clamp(18, 30).min(free);
-        Self { name, what: free - name }
+        Self { name, what: free - name, spark }
     }
 }
 
@@ -239,7 +270,7 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
         let cursor = if ui.typing { "▏" } else { "" };
         title.push(Span::raw(format!(" {} of {total} match “{}{cursor}” ", ui.rows.len(), ui.filter)));
     } else {
-        title.push(Span::raw(format!(" {total} programs by {by} ")));
+        title.push(Span::styled(format!(" {total} programs by {by} "), theme.dim()));
     }
     let room = area.width as usize - 2;
     let hints = if ui.typing {
@@ -258,7 +289,7 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
     };
     let title = Line::from(title);
     let room = room.saturating_sub(title.width() + 3);
-    let mut block = card(title, theme).title_bottom(hints);
+    let mut block = card(title, theme.frame()).title_bottom(hints);
     if let Some(notice) = ui.notice() {
         block = block.title(Line::from(format!(" {} ", fit(notice, room))).right_aligned());
     }
@@ -270,7 +301,7 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
     let mark = |sort| if ui.sort == sort { "▾" } else { "" };
     let gap = " ".repeat(GAP);
     let text = format!(
-        "  {:<name$}{gap}{:<what$}{gap}{:>MEM$}{gap}{:>CPU$}{gap}{:<WEIGHT$}",
+        "  {:<name$}{gap}{:<what$}{gap}{:>MEM$}{gap}{:>cpu$}{gap}{:<WEIGHT$}",
         "App",
         "What it is",
         format!("Memory{}", mark(Sort::Memory)),
@@ -278,6 +309,7 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
         "Weight",
         name = columns.name,
         what = columns.what,
+        cpu = columns.spark + CPU,
     );
     frame.render_widget(Paragraph::new(text).style(theme.dim()), header);
 
@@ -330,7 +362,12 @@ fn app_row(app: &App, ui: &Ui, columns: &Columns, theme: &Theme) -> Line<'static
         spans.push(Span::styled(format!("{gap}{heavy}"), theme.dim()));
         spans.push(Span::raw(what_pad));
     }
-    spans.push(Span::raw(format!("{gap}{:>MEM$}{gap}{:>CPU$}{gap}", size(app.mem), format!("{:.1}%", app.cpu))));
+    spans.push(Span::raw(format!("{gap}{:>MEM$}{gap}", size(app.mem))));
+    if let Some(history) = ui.history.apps.get(&app.id).filter(|_| columns.spark > 0) {
+        // Full where the weight becomes high.
+        spans.extend(spark(history, HIGH_CPU, columns.spark, theme));
+    }
+    spans.push(Span::raw(format!("{:>CPU$}{gap}", format!("{:.1}%", app.cpu))));
     let (bar, word) = weight_text(weight);
     spans.push(Span::styled(format!("{:<WEIGHT$}", format!("{bar} {word}")), theme.weight(weight)));
     let line = Line::from(spans);
@@ -409,8 +446,8 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
 fn detail(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme, focused: bool) {
     let title = ui.selected_app().map(|app| ui.label(app).name).unwrap_or_default();
-    let mut block =
-        card(Span::styled(format!(" {} ", fit(&title, area.width.saturating_sub(4) as usize)), theme.title()), theme);
+    let title = format!(" {} ", fit(&title, area.width.saturating_sub(4) as usize));
+    let mut block = card(Span::styled(title, theme.title()), theme.frame());
     if focused {
         block = block.title_bottom(keys(
             &[("Esc", "back"), ("↑↓", "pick a process"), ("k", "close"), ("?", "help"), ("q", "quit")],
@@ -468,13 +505,10 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
             let text = fit(&text, name);
             let pad = " ".repeat(name - Span::raw(&text).width() + 2);
             let share = 100.0 * part.mem as f64 / total as f64;
-            let [on, off] = meter(share, bar, theme.accent(), theme);
-            lines.push(Line::from(vec![
-                Span::raw(text + &pad),
-                on,
-                off,
-                Span::raw(format!("  {}", numbers(part.mem, part.cpu))),
-            ]));
+            let mut spans = vec![Span::raw(text + &pad)];
+            spans.extend(meter(share, bar, Tone::Memory, theme));
+            spans.push(Span::raw(format!("  {}", numbers(part.mem, part.cpu))));
+            lines.push(Line::from(spans));
             if let Some(label) = ui.labels.get(&format!("{}/{}", app.id, part.key)) {
                 lines.push(Line::styled(fit(&format!("  {}", label.what), width), theme.dim()));
             }
@@ -523,7 +557,7 @@ fn popup(
         lines.iter().map(Line::width).chain([hints.width(), Span::raw(&title).width()]).max().unwrap_or(0) as u16 + 4;
     let height = lines.len() as u16 + 2;
     let area = area.centered(Constraint::Length(width.min(area.width)), Constraint::Length(height.min(area.height)));
-    let block = card(Span::styled(title, theme.title()), theme).border_style(theme.accent()).title_bottom(hints);
+    let block = card(Span::styled(title, theme.title()), theme.accent()).title_bottom(hints);
     let inner = block.inner(area).inner(Margin::new(1, 0));
     let scroll = keep.end.saturating_sub(inner.height as usize).min(keep.start);
     frame.render_widget(Clear, area);

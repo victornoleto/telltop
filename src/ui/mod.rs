@@ -6,7 +6,7 @@ mod theme;
 
 pub use draw::draw;
 pub use format::{clean, fit, size};
-pub use theme::Theme;
+pub use theme::{Theme, Tone};
 
 use crate::actions::{Me, Target, Verdict, verdict};
 use crate::ai::{Diagnosis, Suggestion};
@@ -25,6 +25,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 const HOLD: Duration = Duration::from_secs(5);
 const NOTICE: Duration = Duration::from_secs(6);
 const HISTORY: usize = 600;
+/// For the graphs of a thread or a program, which are a few characters wide.
+const SHORT_HISTORY: usize = 20;
 
 /// One reading of the machine, already grouped.
 pub struct Reading {
@@ -102,8 +104,38 @@ pub enum Action {
 pub struct History {
     pub cpu: VecDeque<f64>,
     pub mem: VecDeque<f64>,
-    /// Bytes per second, read plus written.
-    pub disk: VecDeque<f64>,
+    /// Bytes per second.
+    pub read: VecDeque<f64>,
+    pub write: VecDeque<f64>,
+    pub cores: Vec<VecDeque<f64>>,
+    /// CPU of the programs that are running, by id.
+    pub apps: HashMap<String, VecDeque<f64>>,
+}
+
+impl History {
+    fn add(&mut self, reading: &Reading) {
+        let push = |series: &mut VecDeque<f64>, value: f64, limit: usize| {
+            series.push_back(value);
+            if series.len() > limit {
+                series.pop_front();
+            }
+        };
+        let snapshot = &reading.snapshot;
+        push(&mut self.cpu, snapshot.cpu, HISTORY);
+        push(&mut self.mem, 100.0 * snapshot.mem_used as f64 / snapshot.mem_total.max(1) as f64, HISTORY);
+        push(&mut self.read, snapshot.disk_read, HISTORY);
+        push(&mut self.write, snapshot.disk_write, HISTORY);
+        self.cores.resize_with(snapshot.cores.len(), VecDeque::new);
+        for (series, value) in self.cores.iter_mut().zip(&snapshot.cores) {
+            push(series, *value, SHORT_HISTORY);
+        }
+        let mut before = std::mem::take(&mut self.apps);
+        for app in &reading.apps {
+            let mut series = before.remove(&app.id).unwrap_or_default();
+            push(&mut series, app.cpu, SHORT_HISTORY);
+            self.apps.insert(app.id.clone(), series);
+        }
+    }
 }
 
 pub struct Ui {
@@ -162,18 +194,7 @@ impl Ui {
     }
 
     pub fn update(&mut self, reading: Arc<Reading>, now: Instant) {
-        let snapshot = &reading.snapshot;
-        let mem = 100.0 * snapshot.mem_used as f64 / snapshot.mem_total.max(1) as f64;
-        for (series, value) in [
-            (&mut self.history.cpu, snapshot.cpu),
-            (&mut self.history.mem, mem),
-            (&mut self.history.disk, snapshot.disk_read + snapshot.disk_write),
-        ] {
-            series.push_back(value);
-            if series.len() > HISTORY {
-                series.pop_front();
-            }
-        }
+        self.history.add(&reading);
         self.reading = reading;
         self.arrange(now);
         if self.notice.as_ref().is_some_and(|(_, until)| now >= *until) {
@@ -508,6 +529,7 @@ pub mod tests {
     use super::*;
     use crate::ai::Advice;
     use crate::group::{Kind, Part};
+    use ratatui::style::Color;
     use ratatui::{Terminal, backend::TestBackend};
 
     pub const GB: u64 = 1 << 30;
@@ -986,5 +1008,69 @@ pub mod tests {
         assert!(dim(0, 0), "the border");
         assert_eq!((buffer[(2, 0)].symbol(), dim(2, 0)), ("C", false), "CPU");
         assert_eq!((buffer[(2, 23)].symbol(), dim(2, 23)), ("E", false), "Enter");
+    }
+
+    /// Colours of the text `what` in the rows and columns of `area`, top to bottom, without repeats in a row.
+    fn colours(ui: &mut Ui, theme: &Theme, area: Rect, what: impl Fn(&str) -> bool) -> Vec<Color> {
+        let mut terminal = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        terminal.draw(|frame| draw(frame, ui, theme)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let cells = area.positions().map(|at| &buffer[at]).filter(|cell| what(cell.symbol()));
+        let mut colours: Vec<Color> = cells.map(|cell| cell.fg).collect();
+        colours.dedup();
+        colours
+    }
+    fn is_dots(symbol: &str) -> bool {
+        symbol.chars().all(|c| ('\u{2801}'..='\u{28ff}').contains(&c))
+    }
+
+    #[test]
+    fn graphs_and_meters_climb_in_four_flat_steps() {
+        let (mut ui, now) = started(vec![app("program:a", 10, 1.0)]);
+        let mut full =
+            Snapshot { mem_total: 100, mem_used: 100, cpu: 100.0, cores: vec![0.0; 16], ..Default::default() };
+        full.disks = vec![crate::collect::Disk { mount: "/".into(), total: 100, used: 100 }];
+        ui.update(Arc::new(Reading { snapshot: full, apps: vec![] }), now);
+        let theme = Theme::dark();
+        let newest_column = Rect::new(30, 1, 1, 8);
+        assert_eq!(colours(&mut ui, &theme, newest_column, is_dots).len(), 4, "CPU graph");
+        let first_disk = Rect::new(107, 1, 30, 1);
+        assert_eq!(colours(&mut ui, &theme, first_disk, |s| s == "■").len(), 4, "disk meter");
+    }
+
+    #[test]
+    fn without_colour_the_empty_part_of_a_meter_has_its_own_sign() {
+        let (mut ui, _) = started(vec![]);
+        let text = screen(&mut ui, 140, 40);
+        assert!(text.contains("■·"), "{text}");
+    }
+
+    #[test]
+    fn reads_grow_up_and_writes_grow_down_from_the_same_line() {
+        let (mut ui, now) = started(vec![]);
+        let disk = |read: f64, write: f64| {
+            let snapshot = Snapshot { disk_read: read, disk_write: write, ..Default::default() };
+            Arc::new(Reading { snapshot, apps: vec![] })
+        };
+        ui.update(disk(8e6, 0.0), now);
+        let text = screen(&mut ui, 140, 40);
+        let middle = text.lines().position(|line| line.contains("↑ read 7.6  ↓ write 0.0 MB/s")).expect(&text);
+        let disk_side =
+            |line: usize| text.lines().nth(line).unwrap().chars().skip(107).any(|c| is_dots(&c.to_string()));
+        assert!(disk_side(middle - 1) && !disk_side(middle + 1), "{text}");
+
+        ui.update(disk(0.0, 8e6), now);
+        let text = screen(&mut ui, 140, 40);
+        let disk_side =
+            |line: usize| text.lines().nth(line).unwrap().chars().skip(107).any(|c| is_dots(&c.to_string()));
+        assert!(disk_side(middle + 1), "{text}");
+    }
+
+    #[test]
+    fn a_program_keeps_its_cpu_history_only_while_it_runs() {
+        let (mut ui, now) = started(vec![app("program:a", 10, 1.0), app("program:b", 9, 2.0)]);
+        ui.update(reading(vec![app("program:a", 10, 3.0)]), now);
+        assert_eq!(ui.history.apps.keys().collect::<Vec<_>>(), ["program:a"]);
+        assert_eq!(ui.history.apps["program:a"], [1.0, 3.0]);
     }
 }
