@@ -279,7 +279,7 @@ fn read_machine(tx: &Sender<Msg>, looks: &Receiver<Look>, mut refresh: Duration)
 
 fn read(collector: &mut collect::Collector) -> Reading {
     let snapshot = collector.sample();
-    let apps = group::group(&snapshot.procs, &snapshot.cgroup_mem);
+    let apps = group::group(&snapshot.procs, &snapshot.cgroups);
     Reading { snapshot, apps }
 }
 

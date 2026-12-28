@@ -29,6 +29,24 @@ pub struct Proc {
     pub mem: u64,
     /// The part of `mem` that is in swap.
     pub swap: u64,
+    pub uses: Uses,
+}
+
+/// What a program uses besides memory and CPU. Only known while the machine is busy with it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Uses {
+    /// Bytes per second over the network, both ways together.
+    pub net: f64,
+}
+
+/// What the kernel says about cgroups as a whole.
+#[derive(Debug, Clone, Default)]
+pub struct Cgroups {
+    /// Bytes in RAM and in swap of each service and container. They replace the sum over its processes, which is wrong
+    /// when those belong to another user and share memory.
+    pub mem: HashMap<String, (u64, u64)>,
+    /// Bytes per second over connections whose process telltop cannot see.
+    pub net: HashMap<String, f64>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -60,6 +78,7 @@ pub struct App {
     pub mem: u64,
     /// The part of `mem` that is in swap.
     pub swap: u64,
+    pub uses: Uses,
     /// Heaviest first.
     pub parts: Vec<Part>,
 }
@@ -90,6 +109,8 @@ pub enum Weight {
 
 /// Percent of the machine from which a program weighs a lot.
 pub const HIGH_CPU: f64 = 15.0;
+/// Bytes per second from which the network is busy enough to ask who uses it.
+pub const BUSY_NET: f64 = (1 << 20) as f64;
 /// Percent of the machine below which a program is doing next to nothing.
 const AT_REST: f64 = 0.5;
 /// Seconds without anything typed or shown from which a program was left alone.
@@ -108,9 +129,9 @@ impl App {
         }
     }
 
-    /// Too little to explain anything about the machine.
+    /// Too little to explain anything about the machine. Half of a busy network is what the sentence on top names.
     pub fn is_light(&self) -> bool {
-        self.mem < 10 << 20 && self.cpu < AT_REST
+        self.mem < 10 << 20 && self.cpu < AT_REST && self.uses.net < BUSY_NET / 2.0
     }
 
     /// 0 to 100.
@@ -122,9 +143,7 @@ impl App {
 const SHELLS: [&str; 6] = ["bash", "zsh", "fish", "sh", "dash", "ksh"];
 const DISPLAY_SERVERS: [&str; 2] = ["Xorg", "Xwayland"];
 
-/// `cgroup_mem` holds bytes in RAM and in swap for cgroups that belong to one service or container as a whole. It
-/// replaces the sum over processes there, which is wrong when the processes belong to another user and share memory.
-pub fn group(procs: &[Proc], cgroup_mem: &HashMap<String, (u64, u64)>) -> Vec<App> {
+pub fn group(procs: &[Proc], cgroups: &Cgroups) -> Vec<App> {
     let by_pid: HashMap<i32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
     let desktop = desktop_ids(procs, &by_pid);
 
@@ -162,13 +181,14 @@ pub fn group(procs: &[Proc], cgroup_mem: &HashMap<String, (u64, u64)>) -> Vec<Ap
                 members.iter().copied().filter(|p| id_of.get(&p.ppid).is_none_or(|parent| parent != id)).collect();
             // A parent loop has no outside parent, so fall back to the first process.
             let roots = if roots.is_empty() { vec![members[0]] } else { roots };
-            let (mem, swap) = memory(&members, cgroup_mem);
+            let (mem, swap) = memory(&members, &cgroups.mem);
             App {
                 id: id.to_string(),
                 kind: kind_of(id),
                 cpu: members.iter().map(|p| p.cpu).sum(),
                 mem,
                 swap,
+                uses: Uses { net: members.iter().map(|p| p.uses.net).sum() },
                 parts: parts(kind_of(id), &members, &roots),
                 pids: sorted(members.iter().map(|p| p.pid)),
                 roots: sorted(roots.iter().map(|p| p.pid)),
@@ -178,6 +198,17 @@ pub fn group(procs: &[Proc], cgroup_mem: &HashMap<String, (u64, u64)>) -> Vec<Ap
             }
         })
         .collect();
+    for (cgroup, speed) in &cgroups.net {
+        // Of those that telltop cannot look into, not even the executable is known.
+        let mut hidden = procs.iter().filter(|p| p.exe.is_none() && p.cgroup == *cgroup).map(|p| &id_of[&p.pid]);
+        // With two programs of root in the same terminal it could be either.
+        if let Some(id) = hidden.next()
+            && hidden.all(|other| other == id)
+            && let Some(app) = apps.iter_mut().find(|app| app.id == *id)
+        {
+            app.uses.net += speed;
+        }
+    }
     apps.sort_by(|a, b| b.mem.cmp(&a.mem).then_with(|| a.id.cmp(&b.id)));
     apps
 }
@@ -589,7 +620,7 @@ mod tests {
     fn run(extra: Vec<Proc>) -> Vec<App> {
         let mut procs = base();
         procs.extend(extra);
-        let apps = group(&procs, &HashMap::new());
+        let apps = group(&procs, &Cgroups::default());
         // Holds for every scenario: each process belongs to exactly one app.
         let mut seen: Vec<i32> = apps.iter().flat_map(|a| a.pids.clone()).collect();
         seen.sort();
@@ -600,6 +631,48 @@ mod tests {
     }
     fn app_of(apps: &[App], pid: i32) -> &App {
         apps.iter().find(|a| a.pids.contains(&pid)).unwrap()
+    }
+
+    #[test]
+    fn a_connection_without_a_process_belongs_to_the_only_program_it_can_be_from() {
+        let terminal = format!("{APP}vte-spawn-1.scope");
+        let of_root = |pid, ppid, name: &str| tty(p(pid, ppid, name, &[name], &terminal), PTS1);
+        let typed = |pid, ppid, name: &str| Proc { exe: Some(format!("/usr/bin/{name}")), ..of_root(pid, ppid, name) };
+        let service = "/system.slice/backup.service";
+        let using = |net: &[(&str, f64)], more: Vec<Proc>| {
+            let mut procs = base();
+            procs.extend([typed(60, 900, "bash"), typed(61, 60, "vite"), p(70, 1, "backup", &[], service)]);
+            procs.extend(more);
+            let net = net.iter().map(|(cgroup, speed)| (cgroup.to_string(), *speed)).collect();
+            let apps = group(&procs, &Cgroups { net, ..Default::default() });
+            apps.into_iter().filter(|a| a.uses.net > 0.0).map(|a| (a.id, a.uses.net)).collect::<Vec<_>>()
+        };
+        let sudo = Proc { args: vec!["sudo".into(), "apt".into(), "upgrade".into()], ..of_root(80, 60, "sudo") };
+        let apt = vec![sudo, of_root(81, 80, "apt"), of_root(82, 81, "https")];
+        assert_eq!(using(&[(&terminal, 5.0), (service, 3.0)], apt.clone()).len(), 2);
+        assert_eq!(using(&[(&terminal, 5.0)], apt.clone()), [("program:apt".into(), 5.0)]);
+        assert_eq!(using(&[(service, 3.0)], vec![]), [("service:backup".into(), 3.0)]);
+        let two = [apt, vec![of_root(90, 60, "tcpdump")]].concat();
+        assert_eq!(using(&[(&terminal, 5.0)], two), [], "it could be either");
+        assert_eq!(using(&[(&terminal, 5.0)], vec![]), [], "none of the ones that telltop can look into");
+    }
+
+    #[test]
+    fn a_program_uses_what_its_processes_use() {
+        let net = |proc: Proc, net: f64| Proc { uses: Uses { net }, ..proc };
+        let scope = format!("{APP}app-org.web.Browser-61.scope");
+        let apps = run(vec![
+            net(p(61, 1000, "browser", &["/usr/bin/browser"], &scope), 1.0),
+            net(p(62, 61, "browser", &["/usr/bin/browser", "--type=utility"], &scope), 2.5),
+        ]);
+        assert_eq!(app_of(&apps, 61).uses, Uses { net: 3.5 });
+    }
+
+    #[test]
+    fn a_small_program_that_uses_the_network_a_lot_is_not_light() {
+        let app = |net: f64| App { mem: MB, uses: Uses { net }, ..Default::default() };
+        assert!(app(0.0).is_light() && app(0.4 * MB as f64).is_light());
+        assert!(!app(0.5 * MB as f64).is_light(), "the sentence on top may name it");
     }
 
     #[test]
@@ -957,7 +1030,8 @@ mod tests {
         let unit = "/system.slice/system-postgresql.slice/postgresql@18-main.service";
         procs.push(p(700, 1, "postgres", &["postgres"], unit));
         procs.push(p(701, 700, "postgres", &["postgres: checkpointer"], unit));
-        let apps = group(&procs, &HashMap::from([(unit.to_string(), (60 * MB, 24 * MB))]));
+        let mem = HashMap::from([(unit.to_string(), (60 * MB, 24 * MB))]);
+        let apps = group(&procs, &Cgroups { mem, ..Default::default() });
         assert_eq!(app_of(&apps, 700).id, "service:postgresql@18-main");
         assert_eq!((app_of(&apps, 700).mem, app_of(&apps, 700).swap), (84 * MB, 24 * MB));
     }

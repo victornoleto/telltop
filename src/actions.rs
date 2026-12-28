@@ -145,7 +145,6 @@ pub fn signal(targets: &[Target], force: bool, text: &Text) -> Result<usize, Str
 mod tests {
     use super::*;
     use crate::group::group;
-    use std::collections::HashMap;
     use std::os::unix::process::ExitStatusExt;
     use std::process::{Child, Command, Stdio};
     use std::time::Duration;
@@ -197,7 +196,7 @@ mod tests {
     }
     fn judge(member: i32, only: Option<i32>, me: Me) -> Verdict {
         let procs = machine();
-        let apps = group(&procs, &HashMap::new());
+        let apps = group(&procs, &Default::default());
         let app = apps.iter().find(|a| a.pids.contains(&member)).unwrap();
         verdict(app, only, &procs, "shop-db", me)
     }

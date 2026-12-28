@@ -984,6 +984,21 @@ pub mod tests {
     }
 
     #[test]
+    fn the_detail_says_what_else_a_program_uses() {
+        let mut web = app("program:web", 300, 0.0);
+        web.uses.net = 2.6 * 1048576.0;
+        let (mut ui, now) = started(vec![web, app("program:calm", 200, 0.0)]);
+        press(&mut ui, KeyCode::Enter, now);
+        assert!(screen(&mut ui, 80, 24).contains("│ Also uses: network 2.6 MB/s. "), "{}", screen(&mut ui, 80, 24));
+        ui.listening(HashMap::from([("program:web".to_string(), vec![443, 80])]), now);
+        assert!(screen(&mut ui, 80, 24).contains("│ Ports 443 and 80. Also uses: network 2.6 MB/s. "));
+        press(&mut ui, KeyCode::Esc, now);
+        press(&mut ui, KeyCode::Down, now);
+        press(&mut ui, KeyCode::Enter, now);
+        assert!(!screen(&mut ui, 80, 24).contains("Also uses"));
+    }
+
+    #[test]
     fn the_help_shows_how_to_look_for_a_port_in_every_language() {
         for text in Text::ALL {
             let mut ui = Ui::new(ME, Config { language: text.tag.into(), ..Default::default() });

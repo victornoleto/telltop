@@ -15,7 +15,7 @@ pub struct Text {
     pub memory_left: &'static str,
     pub uses_most: &'static str,
     pub disk_wait: &'static str,
-    pub cpu_by: &'static str,
+    pub network: &'static str,
 
     // Cards.
     pub threads: &'static str,
@@ -66,6 +66,8 @@ pub struct Text {
     pub opened_by: &'static str,
     pub port: &'static str,
     pub ports: &'static str,
+    pub also_uses: &'static str,
+    pub uses_net: &'static str,
     /// The last two of a list, and the end of a list that is cut.
     pub and: &'static str,
     pub and_more: &'static str,
@@ -241,7 +243,7 @@ static EN: Text = Text {
     memory_left: "{} of memory left.",
     uses_most: "{} uses the most, {}.",
     disk_wait: "Programs are waiting for it.",
-    cpu_by: "CPU: {}, {}.",
+    network: "Network",
 
     threads: "Threads",
     memory_of: "Memory {} of {} GB",
@@ -289,6 +291,8 @@ static EN: Text = Text {
     opened_by: "Opened by {}.",
     port: "Port {}",
     ports: "Ports {}",
+    also_uses: "Also uses: {}.",
+    uses_net: "network {}",
     and: "{} and {}",
     and_more: "{} and {} more",
     part_main: "main process",
@@ -431,7 +435,7 @@ static PT_BR: Text = Text {
     memory_left: "Sobram {} de memória.",
     uses_most: "Quem mais usa é {}, {}.",
     disk_wait: "Os programas esperam por ele.",
-    cpu_by: "CPU: {}, {}.",
+    network: "Rede",
 
     threads: "Threads",
     memory_of: "Memória {} de {} GB",
@@ -479,6 +483,8 @@ static PT_BR: Text = Text {
     opened_by: "Aberto por {}.",
     port: "Porta {}",
     ports: "Portas {}",
+    also_uses: "Também usa: {}.",
+    uses_net: "rede {}",
     and: "{} e {}",
     and_more: "{} e mais {}",
     part_main: "processo principal",
@@ -621,7 +627,7 @@ static ES: Text = Text {
     memory_left: "Quedan {} de memoria.",
     uses_most: "Quien más usa es {}, {}.",
     disk_wait: "Los programas lo esperan.",
-    cpu_by: "CPU: {}, {}.",
+    network: "Red",
 
     threads: "Hilos",
     memory_of: "Memoria {} de {} GB",
@@ -669,6 +675,8 @@ static ES: Text = Text {
     opened_by: "Abierto por {}.",
     port: "Puerto {}",
     ports: "Puertos {}",
+    also_uses: "También usa: {}.",
+    uses_net: "red {}",
     and: "{} y {}",
     and_more: "{} y {} más",
     part_main: "proceso principal",

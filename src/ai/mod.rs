@@ -449,7 +449,7 @@ pub mod tests {
             let session = procs.iter_mut().find(|p| p.pid == pid).unwrap();
             (session.cwd, session.age, session.unused) = (Some(folder.into()), 22_320, Some(18_600));
         }
-        let apps = group(&procs, &HashMap::new());
+        let apps = group(&procs, &Default::default());
         let snapshot = Snapshot {
             procs,
             mem_total: 32 << 30,

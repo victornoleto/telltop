@@ -1,8 +1,9 @@
 //! One sentence on how the machine is doing, from numbers alone.
 
+use super::format::speed;
 use super::{Reading, fit, size};
 use crate::collect::Snapshot;
-use crate::group::{App, Kind};
+use crate::group::{App, BUSY_NET, Kind};
 use crate::text::{Text, fill};
 use ratatui::text::Span;
 
@@ -20,6 +21,16 @@ pub struct Headline {
     /// Such as `All good.`
     pub lead: &'static str,
     pub rest: String,
+}
+
+/// Something that a program can keep busy.
+struct Resource {
+    name: &'static str,
+    in_use: f64,
+    /// From here on it is worth a word.
+    busy: f64,
+    by: fn(&App) -> f64,
+    number: fn(f64) -> String,
 }
 
 /// `name` gives what people call a program.
@@ -55,13 +66,26 @@ pub fn headline(reading: &Reading, name: impl Fn(&App) -> String, t: &Text, widt
         State::Cpu => most(busiest, cpu),
         State::Disk => t.disk_wait.into(),
         State::Fine => {
-            let memory = fill(t.memory_left, &[&size(s.mem_total.saturating_sub(s.mem_used))]);
-            // Worth a name when the CPU is busy and one program explains at least half of it.
-            busiest
-                .filter(|app| s.cpu >= 25.0 && app.cpu >= s.cpu / 2.0)
-                .map(|app| format!("{memory} {}", fill(t.cpu_by, &[&name(app), &cpu(app)])))
-                .filter(|both| columns(both) <= left)
-                .unwrap_or(memory)
+            let resources = [
+                Resource {
+                    name: "CPU",
+                    in_use: s.cpu,
+                    busy: 25.0,
+                    by: |app| app.cpu,
+                    number: |cpu| format!("{cpu:.0}%"),
+                },
+                Resource { name: t.network, in_use: s.net, busy: BUSY_NET, by: |app| app.uses.net, number: speed },
+            ];
+            let mut said = fill(t.memory_left, &[&size(s.mem_total.saturating_sub(s.mem_used))]);
+            for Resource { name: what, in_use, busy, by, number } in resources {
+                let most = reading.apps.iter().max_by(|a, b| by(a).total_cmp(&by(b)));
+                // Worth a name when one program explains at least half of it.
+                if let Some(app) = most.filter(|app| in_use >= busy && by(app) >= in_use / 2.0) {
+                    let longer = format!("{said} {what}: {}, {}.", name(app), number(by(app)));
+                    said = if columns(&longer) <= left { longer } else { said };
+                }
+            }
+            said
         }
     };
     Headline { state, lead, rest }
@@ -159,6 +183,23 @@ mod tests {
         assert_eq!(rest(40.0, 19.0, 57), "60.0 GB of memory left.", "many programs share it");
         assert_eq!(rest(24.0, 24.0, 57), "60.0 GB of memory left.", "not busy");
         assert_eq!(rest(40.0, 20.0, 50), "60.0 GB of memory left.", "no room for the whole sentence");
+    }
+
+    #[test]
+    fn a_busy_network_has_a_name_only_when_one_program_explains_it() {
+        const MB: f64 = 1048576.0;
+        let rest = |net: f64, by: f64, width: usize| {
+            let mut downloads = app("program:Browser", 9, 1.0);
+            downloads.uses.net = by * MB;
+            let snapshot = Snapshot { net: net * MB, cpu: 40.0, ..free(60) };
+            say(snapshot, vec![app("program:Compiler", 9, 30.0), downloads], "en", width).rest
+        };
+        let (memory, cpu) = ("60.0 GB of memory left.", "CPU: Compiler, 30%.");
+        assert_eq!(rest(5.0, 2.6, 90), format!("{memory} {cpu} Network: Browser, 2.6 MB/s."));
+        assert_eq!(rest(5.0, 2.4, 90), format!("{memory} {cpu}"), "most of it is somebody else's");
+        assert_eq!(rest(0.9, 0.9, 90), format!("{memory} {cpu}"), "not busy");
+        assert_eq!(rest(5.0, 0.0, 90), format!("{memory} {cpu}"), "a video over QUIC, which nobody can be told by");
+        assert_eq!(rest(5.0, 2.6, 80), format!("{memory} {cpu}"), "no room for the third sentence");
     }
 
     #[test]

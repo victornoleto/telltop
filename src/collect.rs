@@ -1,6 +1,7 @@
 //! Reads the state of the machine from `/proc`, `/sys` and cgroups.
 
-use crate::group::{Proc, container_id, system_service};
+use crate::group::{Cgroups, Proc, container_id, system_service};
+use crate::sockets::Traffic;
 use procfs::net::{DeviceStatus, dev_status};
 use procfs::process::Stat;
 use procfs::{Current, CurrentSI, DiskStat, FromRead};
@@ -27,8 +28,7 @@ const CPU_SMOOTHING_SECS: f64 = 5.0;
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub procs: Vec<Proc>,
-    /// Bytes in RAM and in swap, for cgroups that are one service or container as a whole.
-    pub cgroup_mem: HashMap<String, (u64, u64)>,
+    pub cgroups: Cgroups,
     /// 0 to 100.
     pub cpu: f64,
     pub cores: Vec<f64>,
@@ -99,12 +99,13 @@ impl Measured {
 
 pub struct Collector {
     known: HashMap<(i32, u64), Known>,
-    cgroup_mem: HashMap<String, (u64, u64)>,
+    cgroups: Cgroups,
     sample: u64,
     last: Option<Instant>,
     cores: Vec<(u64, u64)>,
     disk: Flow,
     net: Flow,
+    traffic: Traffic,
     temp_file: Option<PathBuf>,
     home: String,
 }
@@ -142,12 +143,13 @@ impl Collector {
     pub fn new() -> Self {
         Self {
             known: HashMap::new(),
-            cgroup_mem: HashMap::new(),
+            cgroups: Cgroups::default(),
             sample: 0,
             last: None,
             cores: Vec::new(),
             disk: Flow::default(),
             net: Flow::default(),
+            traffic: Traffic::default(),
             temp_file: cpu_temp_file(),
             home: std::env::var("HOME").unwrap_or_default(),
         }
@@ -171,9 +173,14 @@ impl Collector {
         }
         self.read_procs(elapsed, snapshot.cores.len().max(1));
         self.read_cgroups();
+        self.traffic.follow(snapshot.net, self.net.bytes.0 + self.net.bytes.1);
+        for Known { proc, .. } in self.known.values_mut() {
+            proc.uses.net = self.traffic.by_process.get(&proc.pid).copied().unwrap_or(0.0);
+        }
+        self.cgroups.net.clone_from(&self.traffic.by_cgroup);
         snapshot.procs = self.known.values().map(|k| k.proc.clone()).collect();
         snapshot.procs.sort_unstable_by_key(|p| p.pid);
-        snapshot.cgroup_mem = self.cgroup_mem.clone();
+        snapshot.cgroups = self.cgroups.clone();
 
         if let Ok(mem) = procfs::Meminfo::current() {
             snapshot.mem_total = mem.mem_total;
@@ -273,16 +280,16 @@ impl Collector {
             .map(|k| k.proc.cgroup.as_str())
             .filter(|cgroup| container_id(cgroup).is_some() || system_service(cgroup).is_some())
             .collect();
-        self.cgroup_mem.retain(|cgroup, _| owned.contains(cgroup.as_str()));
+        self.cgroups.mem.retain(|cgroup, _| owned.contains(cgroup.as_str()));
         for (i, cgroup) in owned.into_iter().enumerate() {
             let turn = (i as u64 + self.sample).is_multiple_of(CGROUP_ROTATION);
             let read = |file: &str| fs::read_to_string(format!("/sys/fs/cgroup{cgroup}/{file}"));
-            if (turn || !self.cgroup_mem.contains_key(cgroup))
+            if (turn || !self.cgroups.mem.contains_key(cgroup))
                 && let Ok(stat) = read("memory.stat")
             {
                 // Absent when the system does not account for swap.
                 let swap = read("memory.swap.current").ok().and_then(|bytes| bytes.trim().parse().ok()).unwrap_or(0);
-                self.cgroup_mem.insert(cgroup.to_string(), (cgroup_memory(&stat), swap));
+                self.cgroups.mem.insert(cgroup.to_string(), (cgroup_memory(&stat), swap));
             }
         }
     }

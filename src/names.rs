@@ -162,6 +162,12 @@ pub fn run(command: &mut Command) -> String {
     output.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
 
+/// The same for one that is asked again and again: `None` says that it is not worth another try.
+pub fn answer(command: &mut Command) -> Option<String> {
+    let output = command.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// `localhost:5000/acme/shop:1.2` gives `localhost:5000/acme/shop`.
 fn without_tag(image: &str) -> &str {
     let name = image.rfind('/').map_or(0, |at| at + 1);

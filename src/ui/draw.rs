@@ -568,6 +568,16 @@ fn port_text(ports: &[u16], t: &Text) -> String {
     fill(if ports.len() == 1 { t.port } else { t.ports }, &[&listed(&ports, t)])
 }
 
+/// `Also uses: network 2.6 MB/s.` What would read as zero is left out.
+fn also_uses(app: &App, t: &Text) -> Option<String> {
+    let mut uses = Vec::new();
+    let net = speed(app.uses.net);
+    if net != speed(0.0) {
+        uses.push(fill(t.uses_net, &[&net]));
+    }
+    (!uses.is_empty()).then(|| fill(t.also_uses, &[&uses.join(", ")]))
+}
+
 /// Also says which line holds the picked process.
 fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
     let (label, t) = (ui.label(app), ui.text);
@@ -594,8 +604,10 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
     if app.id != LIGHT {
         lines.extend(wrap(&origin(app, ui), width).into_iter().map(Line::from));
     }
-    if let Some(ports) = ui.ports.get(&app.id).filter(|ports| !ports.is_empty()) {
-        lines.push(Line::from(port_text(ports, t) + "."));
+    let ports = ui.ports.get(&app.id).filter(|ports| !ports.is_empty()).map(|ports| port_text(ports, t) + ".");
+    let more: Vec<String> = ports.into_iter().chain(also_uses(app, t)).collect();
+    if !more.is_empty() {
+        lines.extend(wrap(&more.join(" "), width).into_iter().map(Line::from));
     }
 
     let numbers = |mem: u64, cpu: f64| format!("{:>MEM$}  {:>CPU$}", size(mem), format!("{cpu:.1}%"));
