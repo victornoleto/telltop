@@ -39,6 +39,10 @@ pub struct Uses {
     pub net: f64,
     /// Bytes per second read from and written to the disks.
     pub disk: f64,
+    /// Share of the busiest graphics card, 0 to 100.
+    pub gpu: f64,
+    /// Bytes of a graphics card with its own memory.
+    pub gpu_mem: u64,
 }
 
 /// What the kernel says about cgroups as a whole.
@@ -117,6 +121,8 @@ pub const HIGH_CPU: f64 = 15.0;
 pub const BUSY_NET: f64 = (1 << 20) as f64;
 /// The same for the disks.
 pub const BUSY_DISK: f64 = 10.0 * (1 << 20) as f64;
+/// The same for a graphics card, in percent.
+pub const BUSY_GPU: f64 = 25.0;
 /// Percent of the machine below which a program is doing next to nothing.
 const AT_REST: f64 = 0.5;
 /// Seconds without anything typed or shown from which a program was left alone.
@@ -137,8 +143,9 @@ impl App {
 
     /// Too little to explain anything about the machine. Half of a busy resource is what the sentence on top names.
     pub fn is_light(&self) -> bool {
-        let Uses { net, disk } = self.uses;
-        self.mem < 10 << 20 && self.cpu < AT_REST && net < BUSY_NET / 2.0 && disk < BUSY_DISK / 2.0
+        let Uses { net, disk, gpu, .. } = self.uses;
+        let busy = net >= BUSY_NET / 2.0 || disk >= BUSY_DISK / 2.0 || gpu >= BUSY_GPU / 2.0;
+        self.mem < 10 << 20 && self.cpu < AT_REST && !busy
     }
 
     /// 0 to 100.
@@ -275,7 +282,12 @@ fn uses(members: &[&Proc], cgroups: &Cgroups) -> Uses {
     let whole: HashSet<&str> = members.iter().map(|p| p.cgroup.as_str()).collect();
     let whole: f64 = whole.into_iter().filter_map(|cgroup| cgroups.disk.get(cgroup)).sum();
     let sum = |of: fn(&Uses) -> f64| members.iter().map(|p| of(&p.uses)).sum::<f64>();
-    Uses { net: sum(|uses| uses.net), disk: sum(|uses| uses.disk) + whole }
+    Uses {
+        net: sum(|uses| uses.net),
+        disk: sum(|uses| uses.disk) + whole,
+        gpu: sum(|uses| uses.gpu),
+        gpu_mem: members.iter().map(|p| p.uses.gpu_mem).sum(),
+    }
 }
 
 /// The app a process starts, or `None` when it belongs to whatever its parent belongs to.
@@ -673,23 +685,28 @@ mod tests {
 
     #[test]
     fn a_program_uses_what_its_processes_use() {
-        let net = |proc: Proc, net: f64| Proc { uses: Uses { net, disk: 2.0 * net }, ..proc };
+        let net = |proc: Proc, net: f64| {
+            let uses = Uses { net, disk: 2.0 * net, gpu: 3.0 * net, gpu_mem: MB };
+            Proc { uses, ..proc }
+        };
         let scope = format!("{APP}app-org.web.Browser-61.scope");
         let apps = run(vec![
             net(p(61, 1000, "browser", &["/usr/bin/browser"], &scope), 1.0),
             net(p(62, 61, "browser", &["/usr/bin/browser", "--type=utility"], &scope), 2.5),
         ]);
-        assert_eq!(app_of(&apps, 61).uses, Uses { net: 3.5, disk: 7.0 });
+        assert_eq!(app_of(&apps, 61).uses, Uses { net: 3.5, disk: 7.0, gpu: 10.5, gpu_mem: 2 * MB });
     }
 
     #[test]
     fn a_small_program_that_keeps_the_machine_busy_is_not_light() {
-        let app = |net: f64, disk: f64| {
-            let uses = Uses { net: net * MB as f64, disk: disk * MB as f64 };
+        let app = |net: f64, disk: f64, gpu: f64| {
+            let uses = Uses { net: net * MB as f64, disk: disk * MB as f64, gpu, gpu_mem: 0 };
             App { mem: MB, uses, ..Default::default() }
         };
-        assert!(app(0.0, 0.0).is_light() && app(0.4, 4.9).is_light());
-        assert!(!app(0.5, 0.0).is_light() && !app(0.0, 5.0).is_light(), "the sentence on top may name it");
+        assert!(app(0.0, 0.0, 0.0).is_light() && app(0.4, 4.9, 12.4).is_light());
+        for busy in [app(0.5, 0.0, 0.0), app(0.0, 5.0, 0.0), app(0.0, 0.0, 12.5)] {
+            assert!(!busy.is_light(), "the sentence on top may name it: {:?}", busy.uses);
+        }
     }
 
     #[test]

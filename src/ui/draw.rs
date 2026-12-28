@@ -135,12 +135,25 @@ fn spark(values: &VecDeque<f64>, max: f64, width: usize, theme: &Theme) -> Vec<S
 
 fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let s = &ui.reading.snapshot;
-    let mut title = vec![Span::styled(format!(" CPU {:.0}% ", s.cpu), theme.title())];
-    if let Some(temp) = s.temp {
+    let title = |gap: &'static str, temp: Option<f64>| {
         // From a cool idle to where processors slow themselves down.
-        title.push(Span::styled(format!(" {temp:.0}°C "), theme.number(Tone::Cpu, (temp - 30.0) / 70.0)));
-    }
-    let block = card(title, theme.border(Tone::Cpu));
+        let hot = |temp: f64| theme.number(Tone::Cpu, (temp - 30.0) / 70.0);
+        let cpu = Span::styled(format!("CPU {:.0}%", s.cpu), theme.title());
+        let temp = temp.map(|temp| Span::styled(format!("{temp:.0}°C"), hot(temp)));
+        let gpu = s.gpu.map(|gpu| Span::styled(format!("GPU {gpu:.0}%"), theme.title()));
+        let mut title = Line::from(" ");
+        for part in [Some(cpu), temp, gpu].into_iter().flatten() {
+            if title.spans.len() > 1 {
+                title.push_span(gap);
+            }
+            title.push_span(part);
+        }
+        title.push_span(" ");
+        title
+    };
+    let ways = [title("  ", s.temp), title(" ", s.temp), title("  ", None)];
+    let fitting = ways.into_iter().find(|title| title.width() + 2 <= area.width as usize);
+    let block = card(fitting.unwrap_or_default(), theme.border(Tone::Cpu));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
 
@@ -205,6 +218,9 @@ fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let mut lines = vec![meter_line(ui.text.used, 4, percent(s.mem_used, s.mem_total), width, Tone::Memory, theme)];
     if s.swap_total > 0 {
         lines.push(meter_line(ui.text.swap, 4, percent(s.swap_used, s.swap_total), width, Tone::Memory, theme));
+    }
+    if let Some((used, total)) = s.gpu_mem {
+        lines.push(meter_line("GPU", 4, percent(used, total), width, Tone::Memory, theme));
     }
     let [top, bottom] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1)]).areas(inner);
     frame.render_widget(Paragraph::new(lines), top);
@@ -571,6 +587,13 @@ fn port_text(ports: &[u16], t: &Text) -> String {
 /// `Also uses: network 2.6 MB/s.` What would read as zero is left out.
 fn also_uses(app: &App, t: &Text) -> Option<String> {
     let mut uses = Vec::new();
+    let gpu = format!("GPU {:.0}%", app.uses.gpu);
+    if gpu != "GPU 0%" {
+        uses.push(gpu);
+    }
+    if app.uses.gpu_mem >= 1 << 20 {
+        uses.push(fill(t.uses_gpu_mem, &[&size(app.uses.gpu_mem)]));
+    }
     for (moved, words) in [(app.uses.disk, t.uses_disk), (app.uses.net, t.uses_net)] {
         let moved = speed(moved);
         if moved != speed(0.0) {

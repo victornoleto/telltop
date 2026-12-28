@@ -1,6 +1,7 @@
 //! Reads the state of the machine from `/proc`, `/sys` and cgroups.
 
 use crate::disk::{self, Activity, Who};
+use crate::gpu::{Graphics, Opening};
 use crate::group::{Cgroups, Proc, Uses, container_id, system_service};
 use crate::sockets::Traffic;
 use procfs::net::{DeviceStatus, dev_status};
@@ -21,6 +22,8 @@ const FACTS_ROTATION: u64 = 30;
 /// A new process may still call exec or be moved to its own cgroup, so it is asked every time for this many samples.
 const YOUNG: u64 = 3;
 const CGROUP_ROTATION: u64 = 5;
+/// A program that is doing something may open a graphics card at any moment, so it is asked more often.
+const BUSY_ROTATION: u64 = 5;
 /// Time spent per sample on measuring memory again. The kernel walks every page of a process to answer, which for a
 /// whole desktop takes over 100 ms.
 const MEMORY_BUDGET: Duration = Duration::from_millis(2);
@@ -49,6 +52,10 @@ pub struct Snapshot {
     /// Both ways together, averaged like the CPU. This is what the use of a program is compared with.
     pub disk: f64,
     pub net: f64,
+    /// Percent of the busiest graphics card. Nothing without one that says it.
+    pub gpu: Option<f64>,
+    /// Bytes in use and in total of the fullest graphics card with its own memory.
+    pub gpu_mem: Option<(u64, u64)>,
     /// Share of the time in which some task waited for the resource, 0 to 100. The worse of the last 10 s and the last
     /// minute, so that a problem shows at once and does not come and go.
     pub cpu_pressure: f32,
@@ -78,6 +85,8 @@ struct Known {
     memory: Measured,
     /// Resident pages now.
     rss: u64,
+    /// Where it has a graphics card open.
+    graphics: Vec<Opening>,
     first_seen: u64,
     seen: u64,
 }
@@ -117,6 +126,7 @@ pub struct Collector {
     activity: Activity,
     net: Flow,
     traffic: Traffic,
+    graphics: Graphics,
     temp_file: Option<PathBuf>,
     home: String,
 }
@@ -168,6 +178,7 @@ impl Collector {
             activity: Activity::default(),
             net: Flow::default(),
             traffic: Traffic::default(),
+            graphics: Graphics::new(),
             temp_file: cpu_temp_file(),
             home: std::env::var("HOME").unwrap_or_default(),
         }
@@ -203,11 +214,16 @@ impl Collector {
             let count = disk::count_all(self.known.values().map(|k| &k.proc), self.cgroups.mem.keys(), &numbers);
             self.activity.add(count, disk.average.into(), elapsed.unwrap_or(0.0));
         }
+        let load = self.graphics.look(self.known.values().flat_map(|k| &k.graphics));
+        (snapshot.gpu, snapshot.gpu_mem) = (load.percent, load.memory);
         for Known { proc, .. } in self.known.values_mut() {
             let who = Who::Process(proc.pid, proc.start);
+            let (before, gpu) = (proc.uses.gpu, load.percents.get(&proc.pid).copied().unwrap_or(0.0));
             proc.uses = Uses {
                 net: self.traffic.by_process.get(&proc.pid).copied().unwrap_or(0.0),
                 disk: self.activity.speeds.get(&who).copied().unwrap_or(0.0),
+                gpu: if before < 0.5 { gpu } else { smooth(before, gpu, elapsed.unwrap_or(0.0)) },
+                gpu_mem: load.memories.get(&proc.pid).copied().unwrap_or(0),
             };
         }
         self.cgroups.net.clone_from(&self.traffic.by_cgroup);
@@ -251,6 +267,7 @@ impl Collector {
                 has_cpu: false,
                 memory: Measured::default(),
                 rss: 0,
+                graphics: Vec::new(),
                 first_seen: self.sample,
                 seen: 0,
             });
@@ -259,7 +276,11 @@ impl Collector {
             let proc = &mut known.proc;
 
             // A process that calls exec keeps its PID and start time but becomes another program.
-            if turn || proc.comm != stat.comm || self.sample - known.first_seen < YOUNG {
+            let ask = turn || proc.comm != stat.comm || self.sample - known.first_seen < YOUNG;
+            if ask || proc.cpu >= 1.0 && (pid as u64 + self.sample).is_multiple_of(BUSY_ROTATION) {
+                known.graphics = self.graphics.files(proc);
+            }
+            if ask {
                 proc.args = read_args(pid);
                 // The kernel only shows these two for the user's own processes.
                 let link =

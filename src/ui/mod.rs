@@ -1000,6 +1000,55 @@ pub mod tests {
     }
 
     #[test]
+    fn the_detail_says_how_much_of_the_graphics_card_a_program_uses() {
+        let mut game = app("program:game", 300, 0.0);
+        let mut line = |gpu: f64, gpu_mem: u64| {
+            (game.uses.gpu, game.uses.gpu_mem) = (gpu, gpu_mem);
+            let (mut ui, now) = started(vec![game.clone()]);
+            press(&mut ui, KeyCode::Enter, now);
+            let text = screen(&mut ui, 80, 24);
+            let line = text.lines().find(|line| line.contains("Also uses"));
+            line.map(|line| line.trim_matches(['"', '│', ' ']).to_string())
+        };
+        assert_eq!(line(13.4, 2150 << 20).unwrap(), "Also uses: GPU 13%, 2.1 GB of video memory.");
+        assert_eq!(line(0.6, 0).unwrap(), "Also uses: GPU 1%.");
+        assert_eq!(line(0.4, 90 << 20).unwrap(), "Also uses: 90 MB of video memory.");
+        assert_eq!(line(0.4, 400 << 10), None);
+    }
+
+    #[test]
+    fn the_cards_say_how_busy_and_how_full_the_graphics_card_is() {
+        let (mut ui, now) = started(vec![]);
+        let mut show = |cpu: f64, temp: Option<f64>, gpu: Option<f64>, gpu_mem: Option<(u64, u64)>, width: u16| {
+            let mut snapshot = reading(vec![]).snapshot.clone();
+            (snapshot.cpu, snapshot.temp, snapshot.gpu, snapshot.gpu_mem) = (cpu, temp, gpu, gpu_mem);
+            ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
+            screen(&mut ui, width, 16)
+        };
+        let title = |text: String| {
+            let line = text.lines().nth(1).unwrap().trim_start_matches('"').to_string();
+            line.split('╮').next().unwrap().trim_matches(['╭', '─']).to_string()
+        };
+        assert_eq!(title(show(39.0, Some(58.0), Some(13.0), None, 100)), " CPU 39%  58°C  GPU 13% ");
+        assert_eq!(title(show(39.0, Some(58.0), None, None, 100)), " CPU 39%  58°C ");
+        assert_eq!(title(show(39.0, None, Some(0.0), None, 100)), " CPU 39%  GPU 0% ");
+        assert_eq!(title(show(39.0, Some(58.0), Some(13.0), None, 60)), " CPU 39% 58°C GPU 13% ", "no room for more");
+        assert_eq!(
+            title(show(100.0, Some(98.0), Some(100.0), None, 60)),
+            " CPU 100%  GPU 100% ",
+            "the use matters most"
+        );
+        assert_eq!(title(show(100.0, Some(98.0), None, None, 60)), " CPU 100%  98°C ");
+        for width in [60, 100, 160] {
+            let bars = |text: &str| text.lines().filter(|line| line.contains("│ GPU ") && line.contains("■")).count();
+            assert_eq!(bars(&show(9.0, None, Some(13.0), None, width)), 0, "it shares the RAM, which has its bar");
+            let text = show(9.0, None, Some(13.0), Some((2 * GB, 8 * GB)), width);
+            assert_eq!(bars(&text), 1, "{text}");
+            assert!(text.lines().any(|line| line.contains("│ GPU ") && line.contains(" 25% ")), "{text}");
+        }
+    }
+
+    #[test]
     fn the_help_shows_how_to_look_for_a_port_in_every_language() {
         for text in Text::ALL {
             let mut ui = Ui::new(ME, Config { language: text.tag.into(), ..Default::default() });

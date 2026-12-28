@@ -3,7 +3,7 @@
 use super::format::speed;
 use super::{Reading, fit, size};
 use crate::collect::Snapshot;
-use crate::group::{App, BUSY_DISK, BUSY_NET, Kind};
+use crate::group::{App, BUSY_DISK, BUSY_GPU, BUSY_NET, Kind};
 use crate::text::{Text, fill};
 use ratatui::text::Span;
 
@@ -70,14 +70,11 @@ pub fn headline(reading: &Reading, name: impl Fn(&App) -> String, t: &Text, widt
             None => t.disk_wait.into(),
         },
         State::Fine => {
+            let percent = |percent: f64| format!("{percent:.0}%");
+            let gpu = s.gpu.unwrap_or(0.0);
             let resources = [
-                Resource {
-                    name: "CPU",
-                    in_use: s.cpu,
-                    busy: 25.0,
-                    by: |app| app.cpu,
-                    number: |cpu| format!("{cpu:.0}%"),
-                },
+                Resource { name: "CPU", in_use: s.cpu, busy: 25.0, by: |app| app.cpu, number: percent },
+                Resource { name: "GPU", in_use: gpu, busy: BUSY_GPU, by: |app| app.uses.gpu, number: percent },
                 Resource { name: t.disk, in_use: s.disk, busy: BUSY_DISK, by: |app| app.uses.disk, number: speed },
                 Resource { name: t.network, in_use: s.net, busy: BUSY_NET, by: |app| app.uses.net, number: speed },
             ];
@@ -229,6 +226,18 @@ mod tests {
         assert_eq!(rest(120.0), "60.0 GB of memory left. Disk: Backup, 60.0 MB/s.");
         assert_eq!(rest(121.0), "60.0 GB of memory left.");
         assert_eq!(rest(9.9), "60.0 GB of memory left.", "not busy");
+    }
+
+    #[test]
+    fn a_busy_graphics_card_comes_after_the_cpu() {
+        let mut game = app("program:Game", 9, 20.0);
+        game.uses.gpu = 40.4;
+        let rest =
+            |gpu: Option<f64>, cpu: f64| say(Snapshot { gpu, cpu, ..free(60) }, vec![game.clone()], "en", 90).rest;
+        assert_eq!(rest(Some(80.0), 30.0), "60.0 GB of memory left. CPU: Game, 20%. GPU: Game, 40%.");
+        assert_eq!(rest(Some(81.0), 9.0), "60.0 GB of memory left.", "most of it is somebody else's");
+        assert_eq!(rest(Some(24.0), 9.0), "60.0 GB of memory left.", "not busy");
+        assert_eq!(rest(None, 9.0), "60.0 GB of memory left.");
     }
 
     #[test]

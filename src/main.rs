@@ -4,6 +4,7 @@ mod catalog;
 mod collect;
 mod config;
 mod disk;
+mod gpu;
 mod group;
 mod names;
 mod setup;
