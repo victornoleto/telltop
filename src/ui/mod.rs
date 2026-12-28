@@ -1115,6 +1115,24 @@ pub mod tests {
     }
 
     #[test]
+    fn the_close_dialog_speaks_of_unsaved_work_once() {
+        for tag in ["en", "pt-BR", "es"] {
+            let text = Text::of(tag);
+            // An editor, one that saves by itself, a browser and a program that nobody explained.
+            for id in ["program:vim", "desktop:obsidian", "desktop:firefox", "program:mine"] {
+                let mut ui = Ui::new(ME, Config { language: tag.into(), ..Default::default() });
+                let now = Instant::now();
+                ui.update(with_procs(&[proc(10, 1, 60)]), now);
+                ui.labels.insert("program:web".into(), crate::catalog::find(id, text).unwrap_or_default());
+                press(&mut ui, KeyCode::Char('k'), now);
+                let screen = screen(&mut ui, 100, 30);
+                let times = screen.lines().filter(|line| line.to_lowercase().contains(text.saving)).count();
+                assert_eq!(times, 1, "{id} in {tag}\n{screen}");
+            }
+        }
+    }
+
+    #[test]
     fn closing_needs_a_yes_and_reports_the_end() {
         let mut ui = Ui::new(ME, english());
         let now = Instant::now();

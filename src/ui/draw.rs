@@ -616,8 +616,11 @@ fn close_dialog(frame: &mut Frame, area: Rect, closing: &Closing, t: &Text, them
             if !closing.on_close.is_empty() {
                 lines.extend(text(&closing.on_close));
             }
-            lines.push(Line::default());
-            lines.extend(text(t.unsaved));
+            // The explanation may have said it already, or that everything is saved.
+            if !closing.on_close.to_lowercase().contains(t.saving) {
+                lines.push(Line::default());
+                lines.extend(text(t.unsaved));
+            }
             &[("y", t.key_yes), ("Esc", t.key_cancel)]
         }
         (Stage::Ask, Verdict::Protected(why)) => {
