@@ -323,6 +323,7 @@ pub fn diagnose_prompt(
         "time_waiting_for_memory_percent": tenth(s.mem_pressure.into()),
         "cpu_percent": s.cpu.round(),
         "time_waiting_for_cpu_percent": tenth(s.cpu_pressure.into()),
+        "time_waiting_for_disk_percent": tenth(s.io_pressure.into()),
         "threads": s.cores.len(),
         "heaviest_programs": programs,
     });
@@ -439,8 +440,14 @@ pub mod tests {
             procs.iter_mut().find(|p| p.pid == pid).unwrap().cwd = Some(folder.into());
         }
         let apps = group(&procs, &HashMap::new());
-        let snapshot =
-            Snapshot { procs, mem_total: 32 << 30, mem_used: 8 << 30, cores: vec![0.0; 8], ..Default::default() };
+        let snapshot = Snapshot {
+            procs,
+            mem_total: 32 << 30,
+            mem_used: 8 << 30,
+            cores: vec![0.0; 8],
+            io_pressure: 61.5,
+            ..Default::default()
+        };
         Reading { snapshot, apps }
     }
     pub fn image(id: &str) -> Option<String> {
@@ -516,6 +523,7 @@ pub mod tests {
         }
         assert!(prompt.contains("1100"), "memory in MB: {prompt}");
         assert!(prompt.contains("\"swap_mb\":700"), "or it would look like memory in use: {prompt}");
+        assert!(prompt.contains("\"time_waiting_for_disk_percent\":61.5"), "{prompt}");
 
         let tip = |id: &str, action: &str| json!({"id": id, "action": action, "why": "Pesa\u{7} muito."});
         let answer = json!({"summary": "Tudo bem.", "suggestions": [tip("77", "close"), tip("1", "close"), tip("0", "keep"), tip("2", "restart"), tip("3", "close")]});

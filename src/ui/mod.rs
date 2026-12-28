@@ -2,6 +2,7 @@
 
 mod draw;
 mod format;
+mod headline;
 mod menu;
 #[cfg(test)]
 mod pictures;
@@ -9,6 +10,7 @@ mod theme;
 
 pub use draw::draw;
 pub use format::{clean, fit, size};
+pub use headline::headline;
 pub use theme::{Theme, Tone};
 
 use crate::actions::{Me, Target, Verdict, verdict};
@@ -1361,14 +1363,35 @@ pub mod tests {
     }
 
     #[test]
+    fn the_first_row_says_how_the_machine_is_doing() {
+        let (mut ui, now) = started(vec![app("desktop:org.web.Browser", 4300, 2.0)]);
+        ui.labels.insert("desktop:org.web.Browser".into(), Label { name: "Web Browser".into(), ..Default::default() });
+        let first = |ui: &mut Ui| {
+            let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
+            terminal.draw(|frame| draw(frame, ui, &Theme::exact("telltop"))).unwrap();
+            let buffer = terminal.backend().buffer();
+            let row: String = (0..60).map(|x| buffer[(x, 0)].symbol()).collect();
+            (row.trim_end().to_string(), buffer[(2, 0)].fg)
+        };
+        let (fine, usual) = first(&mut ui);
+        assert_eq!(fine, "  All good. 21.0 GB of memory left.", "in line with the titles below");
+
+        let short = Snapshot { mem_total: 32 * GB, mem_used: 31 * GB, ..Default::default() };
+        ui.update(Arc::new(Reading { snapshot: short, apps: ui.reading.apps.clone() }), now);
+        let (problem, colour) = first(&mut ui);
+        assert_eq!(problem, "  Low on memory. Web Browser uses the most, 4.2 GB.");
+        assert_ne!(colour, usual, "and it stands out");
+    }
+
+    #[test]
     fn titles_and_keys_stand_out_from_the_border() {
         let (mut ui, _) = started(vec![app("program:a", 300, 0.0)]);
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         terminal.draw(|frame| draw(frame, &mut ui, &Theme::plain())).unwrap();
         let buffer = terminal.backend().buffer();
         let dim = |x, y| buffer[(x, y)].modifier.contains(ratatui::style::Modifier::DIM);
-        assert!(dim(0, 0), "the border");
-        assert_eq!((buffer[(2, 0)].symbol(), dim(2, 0)), ("C", false), "CPU");
+        assert!(dim(0, 1), "the border");
+        assert_eq!((buffer[(2, 1)].symbol(), dim(2, 1)), ("C", false), "CPU");
         assert_eq!((buffer[(2, 23)].symbol(), dim(2, 23)), ("E", false), "Enter");
     }
 
@@ -1394,9 +1417,9 @@ pub mod tests {
         full.disks = vec![crate::collect::Disk { mount: "/".into(), total: 100, used: 100 }];
         ui.update(Arc::new(Reading { snapshot: full, apps: vec![] }), now);
         let theme = Theme::exact("telltop");
-        let newest_column = Rect::new(30, 1, 1, 8);
+        let newest_column = Rect::new(30, 2, 1, 8);
         assert_eq!(colours(&mut ui, &theme, newest_column, is_dots).len(), 4, "CPU graph");
-        let first_disk = Rect::new(107, 1, 30, 1);
+        let first_disk = Rect::new(107, 2, 30, 1);
         assert_eq!(colours(&mut ui, &theme, first_disk, |s| s == "■").len(), 4, "disk meter");
     }
 
@@ -1601,7 +1624,9 @@ pub mod tests {
             for key in [text.key_details, text.key_diagnose, text.key_close, text.key_menu] {
                 assert!(list.contains(key), "{}: {key} missing in\n{list}", text.tag);
             }
-            for title in [text.what, text.weight, text.high] {
+            let slow = format!("{} {}", text.disk_slow, text.disk_wait);
+            assert!(slow.chars().count() <= 57, "{}: {slow}", text.tag);
+            for title in [text.what, text.weight, text.high, text.fine] {
                 assert!(list.contains(title), "{}: {title} missing in\n{list}", text.tag);
             }
             for row in 0..text.option_names.len() {

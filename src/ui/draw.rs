@@ -1,6 +1,7 @@
 //! Draws the state in `mod.rs`. Layout rules are in DESIGN.md.
 
 use super::format::{clean, fit, graph, hanging, size, speed};
+use super::headline::{State, headline};
 use super::{Answer, Closing, Diagnosing, LIGHT, Sort, Stage, Theme, Tone, Ui, View, menu, processes};
 use crate::actions::{Reason, Verdict};
 use crate::ai::Advice;
@@ -32,10 +33,13 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
         30.. => 8,
         _ => 6,
     };
-    let [top, main] = Layout::vertical([Constraint::Length(cards), Constraint::Fill(1)]).areas(area);
+    let [first, top, main] =
+        Layout::vertical([Constraint::Length(1), Constraint::Length(cards), Constraint::Fill(1)]).areas(area);
     let half = if area.width >= 100 { 50 } else { 40 };
     let [cpu, mem, disk] =
         Layout::horizontal([Constraint::Percentage(half), Constraint::Fill(1), Constraint::Fill(1)]).areas(top);
+    // In line with the titles of the cards.
+    sentence(frame, Rect { x: first.x + 2, width: first.width - 3, ..first }, ui, theme);
     cpu_card(frame, cpu, ui, theme);
     memory_card(frame, mem, ui, theme);
     disk_card(frame, disk, ui, theme);
@@ -66,6 +70,13 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
         View::Diagnosis(diagnosing) => diagnosis(frame, area, diagnosing, ui, theme),
         View::List | View::Detail => {}
     }
+}
+
+/// How the machine is doing. A problem stands out the way a heavy program does.
+fn sentence(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
+    let said = headline(&ui.reading, |app| ui.label(app).name, ui.text, area.width as usize);
+    let style = if said.state == State::Fine { theme.title() } else { theme.weight(Weight::High) };
+    frame.render_widget(Line::from(vec![Span::styled(said.lead, style), Span::raw(" "), Span::raw(said.rest)]), area);
 }
 
 fn card<'a>(title: impl Into<Line<'a>>, border: Style) -> Block<'a> {
@@ -129,11 +140,7 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
         // From a cool idle to where processors slow themselves down.
         title.push(Span::styled(format!(" {temp:.0}°C "), theme.number(Tone::Cpu, (temp - 30.0) / 70.0)));
     }
-    let mut block = card(title, theme.border(Tone::Cpu));
-    if s.cpu_pressure >= 10.0 {
-        let waited = fill(ui.text.cpu_waited, &[&format!("{:.0}", s.cpu_pressure)]);
-        block = block.title_bottom(format!(" {waited} "));
-    }
+    let block = card(title, theme.border(Tone::Cpu));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
 
@@ -190,10 +197,7 @@ fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     };
     let exact = title(1);
     let title = if Span::raw(&exact).width() + 2 > area.width as usize { title(0) } else { exact };
-    let mut block = card(Span::styled(title, theme.title()), theme.border(Tone::Memory));
-    if s.mem_pressure >= 1.0 {
-        block = block.title_bottom(format!(" {} ", fill(ui.text.memory_waited, &[&format!("{:.0}", s.mem_pressure)])));
-    }
+    let block = card(Span::styled(title, theme.title()), theme.border(Tone::Memory));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
     let percent = |used: u64, total: u64| 100.0 * used as f64 / total.max(1) as f64;

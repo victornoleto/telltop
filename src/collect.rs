@@ -37,9 +37,11 @@ pub struct Snapshot {
     /// Bytes per second.
     pub disk_read: f64,
     pub disk_write: f64,
-    /// Share of the last 10 s in which some task waited for the resource, 0 to 100.
+    /// Share of the time in which some task waited for the resource, 0 to 100. The worse of the last 10 s and the last
+    /// minute, so that a problem shows at once and does not come and go.
     pub cpu_pressure: f32,
     pub mem_pressure: f32,
+    pub io_pressure: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -136,8 +138,10 @@ impl Collector {
             }
         }
         // Absent on kernels built without pressure information.
-        snapshot.cpu_pressure = procfs::CpuPressure::current().map_or(0.0, |p| p.some.avg10);
-        snapshot.mem_pressure = procfs::MemoryPressure::current().map_or(0.0, |p| p.some.avg10);
+        let waited = |some: procfs::PressureRecord| some.avg10.max(some.avg60);
+        snapshot.cpu_pressure = procfs::CpuPressure::current().map_or(0.0, |p| waited(p.some));
+        snapshot.mem_pressure = procfs::MemoryPressure::current().map_or(0.0, |p| waited(p.some));
+        snapshot.io_pressure = procfs::IoPressure::current().map_or(0.0, |p| waited(p.some));
         snapshot
     }
 
