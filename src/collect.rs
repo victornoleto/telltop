@@ -1,8 +1,9 @@
 //! Reads the state of the machine from `/proc`, `/sys` and cgroups.
 
 use crate::group::{Proc, container_id, system_service};
+use procfs::net::{DeviceStatus, dev_status};
 use procfs::process::Stat;
-use procfs::{Current, CurrentSI, FromRead};
+use procfs::{Current, CurrentSI, DiskStat, FromRead};
 use rustix::fs::{Mode, OFlags};
 use rustix::termios::{LocalModes, tcgetattr};
 use rustix::time::{ClockId, clock_gettime};
@@ -37,9 +38,14 @@ pub struct Snapshot {
     pub swap_total: u64,
     pub swap_used: u64,
     pub disks: Vec<Disk>,
-    /// Bytes per second.
+    /// Bytes per second since the last reading.
     pub disk_read: f64,
     pub disk_write: f64,
+    pub net_in: f64,
+    pub net_out: f64,
+    /// Both ways together, averaged like the CPU. This is what the use of a program is compared with.
+    pub disk: f64,
+    pub net: f64,
     /// Share of the time in which some task waited for the resource, 0 to 100. The worse of the last 10 s and the last
     /// minute, so that a problem shows at once and does not come and go.
     pub cpu_pressure: f32,
@@ -97,9 +103,39 @@ pub struct Collector {
     sample: u64,
     last: Option<Instant>,
     cores: Vec<(u64, u64)>,
-    disk_bytes: (u64, u64),
+    disk: Flow,
+    net: Flow,
     temp_file: Option<PathBuf>,
     home: String,
+}
+
+/// The bytes that came in and went out so far, of the disks or of the network.
+#[derive(Default)]
+struct Flow {
+    bytes: (u64, u64),
+    average: Option<f64>,
+}
+
+/// Bytes per second.
+#[derive(Debug, Default, PartialEq)]
+struct Speed {
+    input: f64,
+    output: f64,
+    /// Both together, averaged like the CPU.
+    both: f64,
+}
+
+impl Flow {
+    fn next(&mut self, now: (u64, u64), elapsed: Option<f64>) -> Speed {
+        let before = std::mem::replace(&mut self.bytes, now);
+        // The first reading has nothing to be compared with.
+        let Some(elapsed) = elapsed else { return Speed::default() };
+        let speed = |before: u64, now: u64| now.saturating_sub(before) as f64 / elapsed.max(0.001);
+        let (input, output) = (speed(before.0, now.0), speed(before.1, now.1));
+        let both = self.average.map_or(input + output, |average| smooth(average, input + output, elapsed));
+        self.average = Some(both);
+        Speed { input, output, both }
+    }
 }
 
 impl Collector {
@@ -110,7 +146,8 @@ impl Collector {
             sample: 0,
             last: None,
             cores: Vec::new(),
-            disk_bytes: (0, 0),
+            disk: Flow::default(),
+            net: Flow::default(),
             temp_file: cpu_temp_file(),
             home: std::env::var("HOME").unwrap_or_default(),
         }
@@ -123,7 +160,15 @@ impl Collector {
 
         let mut snapshot = Snapshot { temp: self.temp(), disks: disks(), ..Default::default() };
         self.read_cpu(&mut snapshot);
-        self.read_disk_speed(&mut snapshot, elapsed);
+        if let Ok(all) = procfs::diskstats() {
+            let disk = self.disk.next(disk_bytes(&all), elapsed);
+            (snapshot.disk_read, snapshot.disk_write, snapshot.disk) = (disk.input, disk.output, disk.both);
+        }
+        if let Ok(all) = dev_status() {
+            let real = |name: &str| fs::exists(format!("/sys/class/net/{name}/device")).unwrap_or(false);
+            let net = self.net.next(card_bytes(&all, real), elapsed);
+            (snapshot.net_in, snapshot.net_out, snapshot.net) = (net.input, net.output, net.both);
+        }
         self.read_procs(elapsed, snapshot.cores.len().max(1));
         self.read_cgroups();
         snapshot.procs = self.known.values().map(|k| k.proc.clone()).collect();
@@ -259,28 +304,32 @@ impl Collector {
         self.cores = now;
     }
 
-    fn read_disk_speed(&mut self, snapshot: &mut Snapshot, elapsed: Option<f64>) {
-        let Ok(stats) = procfs::diskstats() else { return };
-        // Whole disks only: partitions and device-mapper volumes would count the same bytes again.
-        let real = |name: &str| {
-            !["loop", "ram", "zram", "dm-", "md", "sr"].iter().any(|p| name.starts_with(p))
-                && fs::exists(format!("/sys/block/{name}")).unwrap_or(false)
-        };
-        let (read, written) = stats
-            .iter()
-            .filter(|d| real(&d.name))
-            .fold((0, 0), |(r, w), d| (r + d.sectors_read * 512, w + d.sectors_written * 512));
-        if let Some(elapsed) = elapsed {
-            snapshot.disk_read = read.saturating_sub(self.disk_bytes.0) as f64 / elapsed.max(0.001);
-            snapshot.disk_write = written.saturating_sub(self.disk_bytes.1) as f64 / elapsed.max(0.001);
-        }
-        self.disk_bytes = (read, written);
-    }
-
     fn temp(&self) -> Option<f64> {
         let millidegrees: f64 = fs::read_to_string(self.temp_file.as_ref()?).ok()?.trim().parse().ok()?;
         Some(millidegrees / 1000.0)
     }
+}
+
+/// Bytes read and written.
+fn disk_bytes(all: &[DiskStat]) -> (u64, u64) {
+    // Whole disks only: partitions and device-mapper volumes would count the same bytes again.
+    let real = |name: &str| {
+        !["loop", "ram", "zram", "dm-", "md", "sr"].iter().any(|p| name.starts_with(p))
+            && fs::exists(format!("/sys/block/{name}")).unwrap_or(false)
+    };
+    all.iter()
+        .filter(|d| real(&d.name))
+        .fold((0, 0), |(r, w), d| (r + d.sectors_read * 512, w + d.sectors_written * 512))
+}
+
+/// Bytes received and sent by the network cards. What goes through a bridge or a tunnel either stays on this machine or
+/// goes through a card as well. A container has no card, only a virtual one that leads outside.
+fn card_bytes(all: &HashMap<String, DeviceStatus>, real: impl Fn(&str) -> bool) -> (u64, u64) {
+    let sum = |wanted: &dyn Fn(&str) -> bool| {
+        let wanted = all.values().filter(|card| wanted(&card.name));
+        wanted.fold((0, 0), |(r, s), card| (r + card.recv_bytes, s + card.sent_bytes))
+    };
+    if all.keys().any(|name| real(name)) { sum(&real) } else { sum(&|name| name != "lo") }
 }
 
 /// Exponential average that forgets at the same pace whatever the sampling interval.
@@ -423,6 +472,7 @@ fn disks() -> Vec<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use procfs::net::InterfaceDeviceStatus;
     use rustix::process::{Pid, Signal, kill_process};
     use std::process::{Command, Stdio};
     use std::time::Duration;
@@ -441,6 +491,33 @@ mod tests {
         assert!(steady > 95.0);
         let (one_step, two_steps) = (smooth(0.0, 100.0, 2.0), smooth(smooth(0.0, 100.0, 1.0), 100.0, 1.0));
         assert!((one_step - two_steps).abs() < 1e-9, "same result whatever the interval");
+    }
+
+    #[test]
+    fn a_speed_needs_two_readings_and_a_counter_that_goes_back_is_not_a_spike() {
+        let mut flow = Flow::default();
+        assert_eq!(flow.next((9000, 900), None), Speed::default(), "nothing to compare with");
+        let first = flow.next((11_000, 1000), Some(2.0));
+        assert_eq!(first, Speed { input: 1000.0, output: 50.0, both: 1050.0 }, "the first one counts as it is");
+        let still = flow.next((11_000, 1000), Some(2.0));
+        assert_eq!((still.input, still.output), (0.0, 0.0));
+        assert!(still.both > 500.0 && still.both < 900.0, "a pause does not end it at once: {}", still.both);
+        // A card that is unplugged takes its count with it.
+        assert_eq!(flow.next((10, 1200), Some(2.0)).input, 0.0);
+        assert_eq!(flow.next((2010, 1200), Some(2.0)).input, 1000.0);
+    }
+
+    #[test]
+    fn only_what_goes_through_a_network_card_counts() {
+        let all = "Inter-|   Receive    |  Transmit\n face |bytes packets errs|bytes packets errs\n\
+                lo: 9000 1 0 0 0 0 0 0 9000 1 0 0 0 0 0 0\n\
+             wlan0: 100 1 0 0 0 0 0 0 20 1 0 0 0 0 0 0\n\
+            enx0c1: 300 1 0 0 0 0 0 0 40 1 0 0 0 0 0 0\n\
+           docker0: 5000 1 0 0 0 0 0 0 6000 1 0 0 0 0 0 0\n";
+        let all = InterfaceDeviceStatus::from_read(all.as_bytes()).unwrap().0;
+        assert_eq!(card_bytes(&all, |name| ["wlan0", "enx0c1"].contains(&name)), (400, 60), "one or more at a time");
+        assert_eq!(card_bytes(&all, |_| false), (5400, 6060), "a container only has virtual ones");
+        assert_eq!(card_bytes(&HashMap::new(), |_| true), (0, 0));
     }
 
     #[test]

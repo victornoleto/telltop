@@ -211,9 +211,31 @@ fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     frame.render_widget(Paragraph::new(plot(ui.history.mem.iter(), 100.0, bottom, Tone::Memory, theme)), bottom);
 }
 
+/// The longest way to say something comes first, and the last one is cut if it has to be.
+fn first_that_fits<const N: usize>(ways: [String; N], room: usize) -> String {
+    let fitting = ways.iter().find(|text| Span::raw(text.as_str()).width() <= room).or(ways.last());
+    fitting.map(|text| fit(text, room)).unwrap_or_default()
+}
+
+fn without_unit(speed: &str) -> String {
+    speed.trim_end_matches(" MB/s").into()
+}
+
 fn disk_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
+    let t = ui.text;
     let s = &ui.reading.snapshot;
-    let block = card(Span::styled(format!(" {} ", ui.text.disk), theme.title()), theme.border(Tone::Disk));
+    let room = area.width as usize - 2;
+    let title = first_that_fits([t.disk_and_net, t.disk].map(|title| format!(" {title} ")), room);
+    let (received, sent) = (speed(s.net_in), speed(s.net_out));
+    let whole = |bytes: f64| format!("{:.0}", bytes / (1 << 20) as f64);
+    let net = [
+        (without_unit(&received), sent.clone()),
+        (without_unit(&received), without_unit(&sent)),
+        (whole(s.net_in), whole(s.net_out)),
+    ];
+    let net = first_that_fits(net.map(|(received, sent)| format!(" {} ↓{received} ↑{sent} ", t.net)), room);
+    let block =
+        card(Span::styled(title, theme.title()), theme.border(Tone::Disk)).title_bottom(Span::styled(net, theme.dim()));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
     let width = inner.width as usize;
@@ -230,11 +252,14 @@ fn disk_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let peak = ui.history.read.iter().chain(&ui.history.write).copied().fold(1048576.0, f64::max);
     let above = Rect { height: up as u16, ..inner };
     lines.extend(plot(ui.history.read.iter(), peak, above, Tone::Disk, theme));
-    let (read, write) = (speed(s.disk_read), speed(s.disk_write));
-    let read = read.trim_end_matches(" MB/s");
-    let long = fill(ui.text.read_write, &[read, &write]);
-    let short = format!("↑ {read}  ↓ {write}");
-    lines.push(Line::styled(if Span::raw(&long).width() <= width { long } else { short }, theme.dim()));
+    let (read, write) = (without_unit(&speed(s.disk_read)), speed(s.disk_write));
+    let speeds = [
+        fill(t.read_write, &[&read, &write]),
+        format!("↑ {read}  ↓ {write}"),
+        format!("↑{read} ↓{write}"),
+        format!("↑{read} ↓{}", without_unit(&write)),
+    ];
+    lines.push(Line::styled(first_that_fits(speeds, width), theme.dim()));
     for (i, row) in hanging(ui.history.write.iter(), peak, width, down).into_iter().enumerate() {
         lines.push(Line::styled(row, theme.step(Tone::Disk, (i as f64 + 0.5) / down as f64)));
     }

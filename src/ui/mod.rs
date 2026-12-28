@@ -1704,6 +1704,46 @@ pub mod tests {
     }
 
     #[test]
+    fn the_border_of_the_disk_says_how_much_goes_through_the_network() {
+        let (mut ui, now) = started(vec![]);
+        let mut border = |received: f64, sent: f64, width: u16| {
+            let mut snapshot = reading(vec![]).snapshot.clone();
+            (snapshot.net_in, snapshot.net_out) = (received * 1048576.0, sent * 1048576.0);
+            ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
+            let text = screen(&mut ui, width, 24);
+            let line = text.lines().find(|line| line.contains("↓") && line.contains("╯")).expect(&text).to_string();
+            line.rsplit_once('╰').unwrap().1.trim_matches(['─', '╯', '"']).to_string()
+        };
+        assert_eq!(border(0.1, 2.6, 100), " Net ↓0.1 ↑2.6 MB/s ");
+        assert_eq!(border(112.4, 2.6, 100), " Net ↓112 ↑2.6 MB/s ");
+        assert_eq!(border(0.1, 2.6, 60), " Net ↓0.1 ↑2.6 ", "the disk above has the unit");
+        assert_eq!(border(112.4, 12.6, 60), " Net ↓112 ↑12.6 ");
+        assert_eq!(border(98.7, 1012.6, 60), " Net ↓99 ↑1013 ");
+        let title = |ui: &mut Ui, width| screen(ui, width, 24).lines().nth(1).unwrap().to_string();
+        assert!(title(&mut ui, 100).contains("╭ Disk and network ─"), "{}", title(&mut ui, 100));
+        assert!(title(&mut ui, 60).contains("╭ Disk ─"), "not cut: {}", title(&mut ui, 60));
+    }
+
+    #[test]
+    fn the_speed_of_the_disk_is_never_cut() {
+        let (mut ui, now) = started(vec![]);
+        for (read, write, narrow) in
+            [(0.0, 0.4, "↑0.0 ↓0.4 MB/s"), (12.3, 0.4, "↑12.3 ↓0.4"), (98.7, 1012.6, "↑98.7 ↓1013")]
+        {
+            let mut snapshot = reading(vec![]).snapshot.clone();
+            (snapshot.disk_read, snapshot.disk_write) = (read * 1048576.0, write * 1048576.0);
+            ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
+            for width in [60, 80, 100, 160] {
+                let text = screen(&mut ui, width, 24);
+                let line = text.lines().find(|line| line.contains("↑") && !line.contains('╯')).expect(&text);
+                let speeds = line.trim_end_matches(['"', '│', ' ']).rsplit_once("│ ").unwrap().1;
+                assert!(speeds.ends_with(" MB/s") || !speeds.contains('M'), "{width}: {speeds}");
+                assert!(width > 60 || speeds == narrow, "{speeds}");
+            }
+        }
+    }
+
+    #[test]
     fn a_program_keeps_its_cpu_history_only_while_it_runs() {
         let (mut ui, now) = started(vec![app("program:a", 10, 1.0), app("program:b", 9, 2.0)]);
         ui.update(reading(vec![app("program:a", 10, 3.0)]), now);
@@ -1878,7 +1918,7 @@ pub mod tests {
             }
             let slow = format!("{} {}", text.disk_slow, text.disk_wait);
             assert!(slow.chars().count() <= 57, "{}: {slow}", text.tag);
-            for title in [text.what, text.weight, text.high, text.fine] {
+            for title in [text.what, text.weight, text.high, text.fine, text.net] {
                 assert!(list.contains(title), "{}: {title} missing in\n{list}", text.tag);
             }
             for row in 0..text.option_names.len() {

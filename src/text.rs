@@ -23,6 +23,8 @@ pub struct Text {
     pub used: &'static str,
     pub swap: &'static str,
     pub disk: &'static str,
+    pub disk_and_net: &'static str,
+    pub net: &'static str,
     pub read_write: &'static str,
 
     // The list.
@@ -246,6 +248,8 @@ static EN: Text = Text {
     used: "Used",
     swap: "Swap",
     disk: "Disk",
+    disk_and_net: "Disk and network",
+    net: "Net",
     read_write: "↑ read {}  ↓ write {}",
 
     apps: "Apps",
@@ -434,6 +438,8 @@ static PT_BR: Text = Text {
     used: "Uso",
     swap: "Swap",
     disk: "Disco",
+    disk_and_net: "Disco e rede",
+    net: "Rede",
     read_write: "↑ leitura {}  ↓ escrita {}",
 
     apps: "Programas",
@@ -622,6 +628,8 @@ static ES: Text = Text {
     used: "Uso",
     swap: "Swap",
     disk: "Disco",
+    disk_and_net: "Disco y red",
+    net: "Red",
     read_write: "↑ lectura {}  ↓ escritura {}",
 
     apps: "Programas",
