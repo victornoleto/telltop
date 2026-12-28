@@ -53,6 +53,27 @@ pub struct Part {
     pub mem: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Weight {
+    Low,
+    Medium,
+    High,
+}
+
+impl App {
+    /// How much this app weighs on a machine with `mem_total` bytes, by whichever of memory and CPU is worse.
+    pub fn weight(&self, mem_total: u64) -> Weight {
+        let mem = 100.0 * self.mem as f64 / mem_total.max(1) as f64;
+        if mem >= 10.0 || self.cpu >= 15.0 {
+            Weight::High
+        } else if mem >= 3.0 || self.cpu >= 5.0 {
+            Weight::Medium
+        } else {
+            Weight::Low
+        }
+    }
+}
+
 const SHELLS: [&str; 6] = ["bash", "zsh", "fish", "sh", "dash", "ksh"];
 const DISPLAY_SERVERS: [&str; 2] = ["Xorg", "Xwayland"];
 
@@ -158,7 +179,7 @@ fn own_id(p: &Proc, parent: Option<&Proc>, desktop: &HashMap<&str, String>) -> O
             return Some(format!("desktop:{id}"));
         }
         if let Some(unit) = leaf.strip_suffix(".service") {
-            return Some(format!("user-service:{}", unescape(unit)));
+            return Some(format!("user-service:{unit}"));
         }
     }
     match parent {
@@ -199,9 +220,10 @@ pub fn container_id(cgroup: &str) -> Option<&str> {
     cgroup.split(['/', '-', '.', ':']).rfind(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).map(|s| &s[..12])
 }
 
-pub fn system_service(cgroup: &str) -> Option<String> {
+/// Unit name as systemd spells it, escapes included, so that `systemctl` accepts it.
+pub fn system_service(cgroup: &str) -> Option<&str> {
     let path = cgroup.strip_prefix("/system.slice/")?;
-    path.split('/').rev().find_map(|s| s.strip_suffix(".service")).map(unescape)
+    path.split('/').rev().find_map(|s| s.strip_suffix(".service"))
 }
 
 /// Maps a cgroup leaf to a desktop app id. Launchers may split one app over two scopes with different names and the
@@ -594,6 +616,21 @@ mod tests {
             parts,
             [("extension:ms-python.vscode-pylance", 1800), ("window", 400), ("main", 200), ("tsserver.js", 150), ("extension", 30)]
         );
+    }
+
+    #[test]
+    fn weight_follows_the_worse_of_memory_and_cpu() {
+        let app = |mem, cpu| App { id: "x".into(), kind: Kind::Program, pids: vec![], roots: vec![], cpu, mem, parts: vec![] };
+        for (mem, cpu, want) in [
+            (100, 15.0, Weight::High),
+            (100, 0.0, Weight::High),
+            (99, 14.9, Weight::Medium),
+            (0, 5.0, Weight::Medium),
+            (30, 0.0, Weight::Medium),
+            (29, 4.9, Weight::Low),
+        ] {
+            assert_eq!(app(mem, cpu).weight(1000), want, "mem {mem}/1000 cpu {cpu}");
+        }
     }
 
     #[test]

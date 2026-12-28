@@ -105,6 +105,10 @@ impl Collector {
         // A process may exit between the listing and any read below: skip it, it is gone.
         for process in all.flatten() {
             let Ok(stat) = process.stat() else { continue };
+            // Already ended, only waiting for its parent to notice.
+            if stat.state == 'Z' || stat.state == 'X' {
+                continue;
+            }
             let ticks = stat.utime + stat.stime;
             let key = (stat.pid, stat.starttime);
             let turn = (stat.pid as u64 + self.sample).is_multiple_of(ROTATION);
@@ -313,8 +317,9 @@ mod tests {
         assert!(seen.mem > 0 && seen.mem < 10 << 20, "a sleep uses little memory: {}", seen.mem);
 
         child.kill().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!collector.sample().procs.iter().any(|p| p.pid == pid), "an ended process waiting for its parent is not listed");
         child.wait().unwrap();
-        assert!(!collector.sample().procs.iter().any(|p| p.pid == pid));
     }
 
     #[test]

@@ -1,14 +1,149 @@
 mod collect;
 mod group;
 mod names;
+mod ui;
 
+use names::{Label, LocalNames};
+use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseEventKind};
+use ratatui::crossterm::execute;
+use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::io::Write as _;
-use std::time::Duration;
+use std::io::{IsTerminal, Write as _, stdout};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+use ui::{Action, Reading, Theme, Ui};
 
-fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--once") {
-        once();
+const REFRESH: Duration = Duration::from_secs(2);
+
+enum Msg {
+    Input(Event),
+    Reading(Arc<Reading>),
+    Labels(HashMap<String, Label>),
+}
+
+fn main() -> ExitCode {
+    match std::env::args().nth(1).as_deref() {
+        None => {}
+        Some("--once") => {
+            once();
+            return ExitCode::SUCCESS;
+        }
+        Some(other) => {
+            eprintln!("telltop: unknown option {other}");
+            return ExitCode::FAILURE;
+        }
+    }
+    if !stdout().is_terminal() {
+        eprintln!("telltop needs a terminal. For plain text use: telltop --once");
+        return ExitCode::FAILURE;
+    }
+    let mut terminal = ratatui::init();
+    // ratatui restores the screen on a panic, and the mouse has to go back too.
+    let restore = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        _ = execute!(stdout(), DisableMouseCapture);
+        restore(info);
+    }));
+    _ = execute!(stdout(), EnableMouseCapture);
+    let result = run(&mut terminal);
+    _ = execute!(stdout(), DisableMouseCapture);
+    ratatui::restore();
+    if let Err(error) = result {
+        eprintln!("telltop: {error}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
+}
+
+fn run(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
+    let (tx, rx) = channel();
+    let (to_names, names_rx) = channel();
+    let (input, readings) = (tx.clone(), tx.clone());
+    thread::spawn(move || read_input(&input));
+    thread::spawn(move || read_machine(&readings));
+    thread::spawn(move || find_names(&names_rx, &tx));
+
+    let theme = Theme::detect();
+    let mut ui = Ui::new();
+    loop {
+        terminal.draw(|frame| ui::draw(frame, &mut ui, &theme))?;
+        // Take everything that is waiting, so that a burst of input costs one frame.
+        let Ok(first) = rx.recv() else { return Ok(()) };
+        for msg in std::iter::once(first).chain(rx.try_iter()) {
+            let now = Instant::now();
+            match msg {
+                Msg::Input(Event::Key(key)) if key.kind != KeyEventKind::Release => {
+                    if ui.key(key, now) == Action::Quit {
+                        return Ok(());
+                    }
+                }
+                Msg::Input(Event::Mouse(mouse)) => ui.mouse(mouse, now),
+                Msg::Input(_) => {}
+                Msg::Reading(reading) => {
+                    if reading.apps.iter().any(|app| !ui.labels.contains_key(&app.id)) {
+                        _ = to_names.send(reading.clone());
+                    }
+                    ui.update(reading, now);
+                }
+                Msg::Labels(labels) => ui.labels.extend(labels),
+            }
+        }
+    }
+}
+
+fn read_input(tx: &Sender<Msg>) {
+    while let Ok(event) = event::read() {
+        // Mouse capture reports every movement. Only clicks and the wheel matter.
+        if matches!(&event, Event::Mouse(m) if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_))) {
+            continue;
+        }
+        if tx.send(Msg::Input(event)).is_err() {
+            return;
+        }
+    }
+}
+
+fn read_machine(tx: &Sender<Msg>) {
+    let mut collector = collect::Collector::new();
+    collector.sample();
+    // CPU use needs two readings. A short first wait fills the screen sooner.
+    let mut wait = Duration::from_millis(400);
+    loop {
+        thread::sleep(wait);
+        wait = REFRESH;
+        if tx.send(Msg::Reading(Arc::new(read(&mut collector)))).is_err() {
+            return;
+        }
+    }
+}
+
+fn read(collector: &mut collect::Collector) -> Reading {
+    let snapshot = collector.sample();
+    let apps = group::group(&snapshot.procs, &snapshot.cgroup_mem);
+    Reading { snapshot, apps }
+}
+
+fn find_names(rx: &Receiver<Arc<Reading>>, tx: &Sender<Msg>) {
+    let mut names = LocalNames::load(&system_language());
+    while let Ok(reading) = rx.recv() {
+        names.learn(&reading.apps);
+        let labels = reading.apps.iter().map(|app| (app.id.clone(), names.label(app))).collect();
+        if tx.send(Msg::Labels(labels)).is_err() {
+            return;
+        }
+    }
+}
+
+/// `pt_BR.UTF-8` gives `pt-BR`.
+fn system_language() -> String {
+    let set = |key| std::env::var(key).ok().filter(|v| !v.is_empty());
+    let locale = set("LC_ALL").or_else(|| set("LC_MESSAGES")).or_else(|| set("LANG")).unwrap_or_default();
+    match locale.split(['.', '@']).next().unwrap_or("") {
+        "" | "C" | "POSIX" => "en".into(),
+        tag => tag.replace('_', "-"),
     }
 }
 
@@ -16,24 +151,19 @@ fn main() {
 fn once() {
     let mut collector = collect::Collector::new();
     collector.sample();
-    // CPU use needs two readings.
-    std::thread::sleep(Duration::from_secs(1));
-    let snapshot = collector.sample();
-    let apps = group::group(&snapshot.procs, &snapshot.cgroup_mem);
-    let mut names = names::LocalNames::load("en");
+    thread::sleep(Duration::from_secs(1));
+    let Reading { apps, snapshot } = read(&mut collector);
+    let mut names = LocalNames::load(&system_language());
     names.learn(&apps);
     let mut out = String::new();
+    let (used, total) = (ui::size(snapshot.mem_used), ui::size(snapshot.mem_total));
+    _ = writeln!(out, "CPU {:.1}%, memory {used} of {total}, {} processes\n", snapshot.cpu, snapshot.procs.len());
     _ = writeln!(out, "{:<28} {:>9} {:>6} {:>5}  WHAT IT IS", "APP", "MEMORY", "CPU", "PROCS");
     for app in &apps {
         let label = names.label(app);
-        let name: String = label.name.chars().take(28).collect();
-        _ = writeln!(out, "{:<28} {:>9} {:>5.1}% {:>5}  {}", name, size(app.mem), app.cpu, app.pids.len(), label.what);
+        let (name, what) = (ui::fit(&ui::clean(&label.name), 28), ui::clean(&label.what));
+        _ = writeln!(out, "{name:<28} {:>9} {:>5.1}% {:>5}  {what}", ui::size(app.mem), app.cpu, app.pids.len());
     }
     // `telltop --once | head` closes the pipe early, which is not an error.
-    _ = std::io::stdout().write_all(out.as_bytes());
-}
-
-fn size(bytes: u64) -> String {
-    let mb = bytes as f64 / (1 << 20) as f64;
-    if mb >= 1000.0 { format!("{:.1} GB", mb / 1024.0) } else { format!("{mb:.0} MB") }
+    _ = stdout().write_all(out.as_bytes());
 }
