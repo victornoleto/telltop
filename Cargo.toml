@@ -2,6 +2,14 @@
 name = "telltop"
 version = "0.1.0"
 edition = "2024"
+# Set by the anthropic crate.
+rust-version = "1.94.1"
+description = "A system monitor that says what your programs are, in plain language"
+license = "MIT"
+readme = "README.md"
+keywords = ["monitor", "process", "tui", "terminal", "ai"]
+categories = ["command-line-utilities"]
+exclude = ["docs", ".github", "DESIGN.md"]
 
 [dependencies]
 anthropic = { version = "0.5.0", default-features = false, features = ["rustls"] }

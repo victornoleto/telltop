@@ -17,7 +17,16 @@ pub fn claude(program: &str, model: &str, request: &Request, dir: &Path, timeout
     let mut command = Command::new(program);
     command
         .args(["-p", "--safe-mode", "--tools", "", "--no-session-persistence", "--output-format", "json"])
-        .args(["--model", model, "--effort", "low", "--system-prompt", SYSTEM, "--json-schema", &request.schema.to_string()])
+        .args([
+            "--model",
+            model,
+            "--effort",
+            "low",
+            "--system-prompt",
+            SYSTEM,
+            "--json-schema",
+            &request.schema.to_string(),
+        ])
         // The user's own language setting would win over the prompt.
         .args(["--settings", &json!({"language": request.language}).to_string()]);
     let done = run(&mut command, request.prompt, dir, timeout)?;
@@ -28,14 +37,23 @@ pub fn claude(program: &str, model: &str, request: &Request, dir: &Path, timeout
     if answer["structured_output"].is_object() {
         return Ok(answer["structured_output"].clone());
     }
-    parse_json(answer["result"].as_str().unwrap_or_default()).map_err(|_| "Claude Code gave no answer in the expected format".into())
+    parse_json(answer["result"].as_str().unwrap_or_default())
+        .map_err(|_| "Claude Code gave no answer in the expected format".into())
 }
 
 /// Runs `codex exec` in a read-only sandbox. It takes the schema and leaves the answer in files.
-pub fn codex(program: &str, model: Option<&str>, request: &Request, dir: &Path, timeout: Duration) -> Result<Value, String> {
+pub fn codex(
+    program: &str,
+    model: Option<&str>,
+    request: &Request,
+    dir: &Path,
+    timeout: Duration,
+) -> Result<Value, String> {
     let file = |name: &str| dir.join(format!("codex-{}-{name}.json", std::process::id()));
     let (schema_file, answer_file) = (file("schema"), file("answer"));
-    fs::create_dir_all(dir).and_then(|()| fs::write(&schema_file, request.schema.to_string())).map_err(|e| format!("{}: {e}", dir.display()))?;
+    fs::create_dir_all(dir)
+        .and_then(|()| fs::write(&schema_file, request.schema.to_string()))
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut command = Command::new(program);
     command
         .args(["exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never"])
@@ -74,7 +92,13 @@ fn run(command: &mut Command, input: &str, dir: &Path, timeout: Duration) -> Res
     let program = command.get_program().to_string_lossy().into_owned();
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // Its own folder, so that no project instructions are picked up, and its own group, so that children end with it.
-    let child = end_with_us(command).current_dir(dir).process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let child = end_with_us(command)
+        .current_dir(dir)
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
     let mut child = child.map_err(|e| match e.kind() {
         ErrorKind::NotFound => format!("{program} was not found"),
         _ => format!("{program}: {e}"),
@@ -152,7 +176,8 @@ mod tests {
 
     #[test]
     fn claude_answer_comes_from_the_structured_field() {
-        let answer = ask("ok", r#"cat >/dev/null; echo '{"is_error":false,"result":"x","structured_output":{"programs":[]}}'"#);
+        let answer =
+            ask("ok", r#"cat >/dev/null; echo '{"is_error":false,"result":"x","structured_output":{"programs":[]}}'"#);
         assert_eq!(answer, Ok(json!({"programs": []})));
     }
 
@@ -166,13 +191,17 @@ mod tests {
 
     #[test]
     fn the_language_asked_for_wins_over_the_users_own_setting() {
-        let script = r#"cat >/dev/null; while [[ $1 != --settings ]]; do shift; done; printf '{"structured_output":%s}' "$2""#;
+        let script =
+            r#"cat >/dev/null; while [[ $1 != --settings ]]; do shift; done; printf '{"structured_output":%s}' "$2""#;
         assert_eq!(ask("language", script), Ok(json!({"language": "de"})));
     }
 
     #[test]
     fn failures_become_one_readable_line() {
-        let limit = ask("limit", r#"cat >/dev/null; echo '{"is_error":true,"result":"You have hit your limit\nresets 5pm"}'; exit 1"#);
+        let limit = ask(
+            "limit",
+            r#"cat >/dev/null; echo '{"is_error":true,"result":"You have hit your limit\nresets 5pm"}'; exit 1"#,
+        );
         assert_eq!(limit, Err("You have hit your limit resets 5pm".into()));
         let noise = ask("noise", "cat >/dev/null; echo 'not json'; echo 'please run /login' >&2; exit 1");
         assert_eq!(noise, Err("please run /login".into()));
@@ -201,7 +230,8 @@ mod tests {
             [[ $(cat "$schema") == '{"type":"object"}' ]] || exit 3; echo "log line"; printf '{"got":"%s"}' "$(tail -n1)" > "$out""#;
         let tool = tool("codex", script);
         let dir = tool.parent().unwrap().join("work");
-        let ask = || codex(tool.to_str().unwrap(), None, &any(&json!({"type": "object"})), &dir, Duration::from_secs(5));
+        let ask =
+            || codex(tool.to_str().unwrap(), None, &any(&json!({"type": "object"})), &dir, Duration::from_secs(5));
         assert_eq!(ask(), Ok(json!({"got": "p"})));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "no files left behind");
     }

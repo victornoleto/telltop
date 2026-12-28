@@ -66,7 +66,13 @@ mod tests {
     use super::*;
 
     fn subject(name: &str) -> Subject {
-        Subject { key: format!("service:{name}"), kind: "service", name: name.into(), executable: String::new(), inside: String::new() }
+        Subject {
+            key: format!("service:{name}"),
+            kind: "service",
+            name: name.into(),
+            executable: String::new(),
+            inside: String::new(),
+        }
     }
     fn file(test: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("telltop-test-{}-{test}", std::process::id()));

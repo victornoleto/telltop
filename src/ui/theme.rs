@@ -32,14 +32,15 @@ impl Theme {
     pub fn accent(&self) -> Style {
         Style::new().fg(self.accent)
     }
+    // Titles and keys are drawn over a dim border, and would stay dim.
     pub fn title(&self) -> Style {
-        Style::new().add_modifier(Modifier::BOLD)
+        Style::new().add_modifier(Modifier::BOLD).remove_modifier(Modifier::DIM)
     }
     pub fn dim(&self) -> Style {
         Style::new().add_modifier(Modifier::DIM)
     }
     pub fn key(&self) -> Style {
-        Style::new().fg(self.accent).add_modifier(Modifier::BOLD)
+        self.title().fg(self.accent)
     }
     pub fn selected(&self) -> Style {
         Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED)

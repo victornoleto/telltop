@@ -60,7 +60,12 @@ impl Explainer {
     }
 
     /// Returns an error worth showing: the first of its kind, not each repetition.
-    pub fn answered(&mut self, batch: &[Subject], answer: Result<HashMap<String, Label>, String>, now: Instant) -> Option<String> {
+    pub fn answered(
+        &mut self,
+        batch: &[Subject],
+        answer: Result<HashMap<String, Label>, String>,
+        now: Instant,
+    ) -> Option<String> {
         self.waiting = self.waiting.saturating_sub(1);
         match answer {
             Ok(labels) => {
@@ -119,10 +124,17 @@ mod tests {
         Explainer::new(Cache::open(dir.join("apps.json"), "en"))
     }
     fn named(name: &str) -> Subject {
-        Subject { key: format!("program:{name}"), kind: "program", name: name.into(), executable: String::new(), inside: String::new() }
+        Subject {
+            key: format!("program:{name}"),
+            kind: "program",
+            name: name.into(),
+            executable: String::new(),
+            inside: String::new(),
+        }
     }
     fn answers(batch: &[Subject]) -> HashMap<String, Label> {
-        let label = |s: &Subject| Label { name: s.name.to_uppercase(), what: "Does things.".into(), on_close: "Stops.".into() };
+        let label =
+            |s: &Subject| Label { name: s.name.to_uppercase(), what: "Does things.".into(), on_close: "Stops.".into() };
         batch.iter().map(|s| (s.key.clone(), label(s))).collect()
     }
     const STEP: Duration = Duration::from_secs(2);

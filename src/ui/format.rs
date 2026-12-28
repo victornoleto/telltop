@@ -19,7 +19,9 @@ pub fn speed(bytes_per_second: f64) -> String {
 
 /// Removes what a hostile process name or AI answer could use to drive the terminal or reorder the text around it.
 pub fn clean(text: &str) -> String {
-    let harmless = |c: &char| !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let harmless = |c: &char| {
+        !c.is_control() && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
     text.chars().map(|c| if c == '\n' || c == '\t' { ' ' } else { c }).filter(harmless).collect()
 }
 
@@ -40,7 +42,12 @@ pub fn fit(text: &str, width: usize) -> String {
 }
 
 /// Plots 0 to `max` as filled braille, newest value on the right. Two values per column, four steps per row.
-pub fn graph<'a>(values: impl DoubleEndedIterator<Item = &'a f64>, max: f64, width: usize, height: usize) -> Vec<String> {
+pub fn graph<'a>(
+    values: impl DoubleEndedIterator<Item = &'a f64>,
+    max: f64,
+    width: usize,
+    height: usize,
+) -> Vec<String> {
     const LEFT: [u32; 5] = [0, 0x40, 0x44, 0x46, 0x47];
     const RIGHT: [u32; 5] = [0, 0x80, 0xa0, 0xb0, 0xb8];
     let mut newest: Vec<f64> = values.rev().take(width * 2).copied().collect();
@@ -58,7 +65,10 @@ pub fn graph<'a>(values: impl DoubleEndedIterator<Item = &'a f64>, max: f64, wid
         .rev()
         .map(|row| {
             let dots = |step: usize| step.saturating_sub(row * 4).min(4);
-            steps.chunks(2).map(|pair| char::from_u32(0x2800 + LEFT[dots(pair[0])] + RIGHT[dots(pair[1])]).unwrap()).collect()
+            steps
+                .chunks(2)
+                .map(|pair| char::from_u32(0x2800 + LEFT[dots(pair[0])] + RIGHT[dots(pair[1])]).unwrap())
+                .collect()
         })
         .collect()
 }

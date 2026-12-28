@@ -2,8 +2,8 @@
 
 use super::format::{clean, fit, graph, size, speed};
 use super::{Answer, Closing, Diagnosing, Sort, Stage, Theme, Ui, View};
-use crate::ai::Advice;
 use crate::actions::Verdict;
+use crate::ai::Advice;
 use crate::group::{App, Kind, Weight};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
@@ -78,7 +78,12 @@ fn meter_line(label: &str, label_width: usize, percent: f64, width: usize, theme
     Line::from(spans)
 }
 
-fn plot<'a>(values: impl DoubleEndedIterator<Item = &'a f64>, max: f64, area: Rect, theme: &Theme) -> Paragraph<'static> {
+fn plot<'a>(
+    values: impl DoubleEndedIterator<Item = &'a f64>,
+    max: f64,
+    area: Rect,
+    theme: &Theme,
+) -> Paragraph<'static> {
     let rows = graph(values, max, area.width as usize, area.height as usize);
     Paragraph::new(rows.into_iter().map(Line::from).collect::<Vec<_>>()).style(theme.accent())
 }
@@ -101,8 +106,9 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let rows = inner.height as usize;
     let columns = s.cores.len().div_ceil(rows.max(1));
     if columns * CELL <= inner.width as usize * 6 / 10 {
-        let [left, right] =
-            Layout::horizontal([Constraint::Fill(1), Constraint::Length((columns * CELL) as u16)]).spacing(1).areas(inner);
+        let [left, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Length((columns * CELL) as u16)])
+            .spacing(1)
+            .areas(inner);
         let lines: Vec<Line> = (0..rows)
             .map(|row| {
                 let cells = s.cores.iter().enumerate().skip(row).step_by(rows);
@@ -115,16 +121,20 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
         frame.render_widget(plot(ui.history.cpu.iter(), 100.0, left, theme), left);
         frame.render_widget(Paragraph::new(lines), right);
     } else {
-        let bars: Vec<char> = s.cores.iter().map(|p| ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][(p / 12.6) as usize % 8]).collect();
+        let bars: Vec<char> =
+            s.cores.iter().map(|p| ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][(p / 12.6) as usize % 8]).collect();
         let label = "Threads ";
         let width = (inner.width as usize).saturating_sub(label.len()).max(1);
         let lines: Vec<Line> = bars
             .chunks(width)
             .take(rows / 2)
             .enumerate()
-            .map(|(i, bars)| Line::from(format!("{:8}{}", if i == 0 { label } else { "" }, bars.iter().collect::<String>())))
+            .map(|(i, bars)| {
+                Line::from(format!("{:8}{}", if i == 0 { label } else { "" }, bars.iter().collect::<String>()))
+            })
             .collect();
-        let [top, bottom] = Layout::vertical([Constraint::Fill(1), Constraint::Length(lines.len() as u16)]).areas(inner);
+        let [top, bottom] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(lines.len() as u16)]).areas(inner);
         frame.render_widget(plot(ui.history.cpu.iter(), 100.0, top, theme), top);
         frame.render_widget(Paragraph::new(lines), bottom);
     }
@@ -174,11 +184,16 @@ fn disk_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let width = inner.width as usize;
     let shown = s.disks.iter().take((inner.height as usize).saturating_sub(2).max(1));
     let label = shown.clone().map(|d| d.mount.len()).max().unwrap_or(1).min(width / 3);
-    let mut lines: Vec<Line> =
-        shown.map(|d| meter_line(&d.mount, label, 100.0 * d.used as f64 / d.total.max(1) as f64, width, theme)).collect();
+    let mut lines: Vec<Line> = shown
+        .map(|d| meter_line(&d.mount, label, 100.0 * d.used as f64 / d.total.max(1) as f64, width, theme))
+        .collect();
     let (read, write) = (speed(s.disk_read), speed(s.disk_write));
     let long = format!("Read {read}  Write {write}");
-    lines.push(Line::from(if long.len() <= width { long } else { format!("R {}  W {write}", read.trim_end_matches(" MB/s")) }));
+    lines.push(Line::from(if long.len() <= width {
+        long
+    } else {
+        format!("R {}  W {write}", read.trim_end_matches(" MB/s"))
+    }));
     let peak = ui.history.disk.iter().copied().fold(1048576.0, f64::max);
     lines_and_plot(frame, inner, lines, ui.history.disk.iter(), peak, theme);
 }
@@ -230,7 +245,15 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
     let hints = if ui.typing {
         keys(&[("Enter", "keep"), ("Esc", "clear")], theme)
     } else {
-        let all = [("Enter", "details"), ("a", "diagnose"), ("k", "close"), ("?", "help"), ("/", "filter"), ("m/c", "sort"), ("q", "quit")];
+        let all = [
+            ("Enter", "details"),
+            ("a", "diagnose"),
+            ("k", "close"),
+            ("?", "help"),
+            ("/", "filter"),
+            ("m/c", "sort"),
+            ("q", "quit"),
+        ];
         keys_within(room, &all, theme)
     };
     let title = Line::from(title);
@@ -264,7 +287,11 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
     ui.list_area = list;
 
     if ui.rows.is_empty() {
-        let text = if ui.filter.is_empty() { "Reading processes…" } else { "No program matches. Press Esc to clear the filter." };
+        let text = if ui.filter.is_empty() {
+            "Reading processes…"
+        } else {
+            "No program matches. Press Esc to clear the filter."
+        };
         frame.render_widget(Paragraph::new(text), list);
         return;
     }
@@ -382,9 +409,13 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
 fn detail(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme, focused: bool) {
     let title = ui.selected_app().map(|app| ui.label(app).name).unwrap_or_default();
-    let mut block = card(Span::styled(format!(" {} ", fit(&title, area.width.saturating_sub(4) as usize)), theme.title()), theme);
+    let mut block =
+        card(Span::styled(format!(" {} ", fit(&title, area.width.saturating_sub(4) as usize)), theme.title()), theme);
     if focused {
-        block = block.title_bottom(keys(&[("Esc", "back"), ("↑↓", "pick a process"), ("k", "close"), ("?", "help"), ("q", "quit")], theme));
+        block = block.title_bottom(keys(
+            &[("Esc", "back"), ("↑↓", "pick a process"), ("k", "close"), ("?", "help"), ("q", "quit")],
+            theme,
+        ));
     }
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
@@ -415,7 +446,12 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
     let (bar, word) = weight_text(app.weight(ui.reading.snapshot.mem_total));
     lines.push(Line::from(vec![
         Span::styled(format!("{bar} {word}"), theme.weight(app.weight(ui.reading.snapshot.mem_total))),
-        Span::raw(format!("  {} memory  {:.1}% CPU  {}", size(app.mem), app.cpu, plural(app.pids.len(), "process", "processes"))),
+        Span::raw(format!(
+            "  {} memory  {:.1}% CPU  {}",
+            size(app.mem),
+            app.cpu,
+            plural(app.pids.len(), "process", "processes")
+        )),
     ]));
 
     let numbers = |mem: u64, cpu: f64| format!("{:>MEM$}  {:>CPU$}", size(mem), format!("{cpu:.1}%"));
@@ -433,7 +469,12 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
             let pad = " ".repeat(name - Span::raw(&text).width() + 2);
             let share = 100.0 * part.mem as f64 / total as f64;
             let [on, off] = meter(share, bar, theme.accent(), theme);
-            lines.push(Line::from(vec![Span::raw(text + &pad), on, off, Span::raw(format!("  {}", numbers(part.mem, part.cpu)))]));
+            lines.push(Line::from(vec![
+                Span::raw(text + &pad),
+                on,
+                off,
+                Span::raw(format!("  {}", numbers(part.mem, part.cpu))),
+            ]));
             if let Some(label) = ui.labels.get(&format!("{}/{}", app.id, part.key)) {
                 lines.push(Line::styled(fit(&format!("  {}", label.what), width), theme.dim()));
             }
@@ -478,7 +519,8 @@ fn popup(
     theme: &Theme,
 ) {
     let title = title.into();
-    let width = lines.iter().map(Line::width).chain([hints.width(), Span::raw(&title).width()]).max().unwrap_or(0) as u16 + 4;
+    let width =
+        lines.iter().map(Line::width).chain([hints.width(), Span::raw(&title).width()]).max().unwrap_or(0) as u16 + 4;
     let height = lines.len() as u16 + 2;
     let area = area.centered(Constraint::Length(width.min(area.width)), Constraint::Length(height.min(area.height)));
     let block = card(Span::styled(title, theme.title()), theme).border_style(theme.accent()).title_bottom(hints);
@@ -519,7 +561,11 @@ fn close_dialog(frame: &mut Frame, area: Rect, closing: &Closing, theme: &Theme)
             keys(&[("Esc", "do not wait")], theme)
         }
         (Stage::Stubborn(left), _) => {
-            let running = if left.len() == 1 { "1 process is still running." } else { &format!("{} processes are still running.", left.len()) };
+            let running = if left.len() == 1 {
+                "1 process is still running."
+            } else {
+                &format!("{} processes are still running.", left.len())
+            };
             lines = text(running);
             lines.extend(text("Forcing ends it at once, without saving anything."));
             keys(&[("f", "force"), ("Esc", "leave it")], theme)
@@ -543,7 +589,9 @@ fn diagnosis(frame: &mut Frame, area: Rect, diagnosing: &Diagnosing, ui: &Ui, th
             (lines, keys(&[("Esc", "back")], theme))
         }
         Answer::Waiting => (text("Looking at the heaviest programs…"), keys(&[("Esc", "cancel")], theme)),
-        Answer::Failed(why) => (text(&format!("No answer: {why}.")), keys(&[("a", "try again"), ("Esc", "back")], theme)),
+        Answer::Failed(why) => {
+            (text(&format!("No answer: {why}.")), keys(&[("a", "try again"), ("Esc", "back")], theme))
+        }
         Answer::Ready(ready) => {
             let mut lines = text(&ready.summary);
             for (i, tip) in ready.suggestions.iter().enumerate() {
@@ -556,9 +604,17 @@ fn diagnosis(frame: &mut Frame, area: Rect, diagnosing: &Diagnosing, ui: &Ui, th
                     Advice::Keep => "Keep",
                 };
                 let app = ui.app(&tip.app_id);
-                let name = app.map_or_else(|| "already closed".into(), |app| format!("{}  {}", ui.label(app).name, size(app.mem)));
+                let name = app.map_or_else(
+                    || "already closed".into(),
+                    |app| format!("{}  {}", ui.label(app).name, size(app.mem)),
+                );
                 let head = fit(&format!("{} {advice:<8} {name}", if picked { "▸" } else { " " }), width);
-                lines.push(Line::styled(head, if picked { theme.selected() } else { theme.title() }));
+                let head = if picked {
+                    Line::styled(format!("{head}{}", " ".repeat(width - Span::raw(&head).width())), theme.selected())
+                } else {
+                    Line::styled(head, theme.title())
+                };
+                lines.push(head);
                 lines.extend(wrap(&tip.why, width - 2).into_iter().map(|l| Line::from(format!("  {l}"))));
                 if picked {
                     keep = start..lines.len();

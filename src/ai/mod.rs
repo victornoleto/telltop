@@ -44,7 +44,9 @@ pub fn ask(config: &Ai, work_dir: &Path, request: &Request) -> Result<Value, Str
         Provider::CodexCli => cli::codex("codex", model, request, work_dir, TIMEOUT),
         Provider::Anthropic => http::anthropic(key, base_url, model.unwrap_or(CLAUDE), request, TIMEOUT),
         Provider::OpenaiCompatible => {
-            let (Some(url), Some(model)) = (base_url, model) else { return Err("base_url and model are required".into()) };
+            let (Some(url), Some(model)) = (base_url, model) else {
+                return Err("base_url and model are required".into());
+            };
             http::openai_compatible(key, url, model, request, TIMEOUT)
         }
     }
@@ -121,7 +123,8 @@ pub fn keys(app: &App) -> Vec<String> {
     if app.kind == Kind::Kernel || !worth_explaining(app.mem, app.cpu) {
         return Vec::new();
     }
-    let parts = app.parts.iter().filter(|p| worth_explaining_part(&p.key, p.mem)).map(|p| format!("{}/{}", app.id, p.key));
+    let parts =
+        app.parts.iter().filter(|p| worth_explaining_part(&p.key, p.mem)).map(|p| format!("{}/{}", app.id, p.key));
     std::iter::once(app.id.clone()).chain(parts).collect()
 }
 
@@ -155,7 +158,8 @@ pub fn subjects(reading: &Reading, image: impl Fn(&str) -> Option<String>, owner
                     inside: String::new(),
                 },
                 Some(part) => {
-                    let (kind, part) = part.strip_prefix("extension:").map_or(("part", part), |name| ("extension", name));
+                    let (kind, part) =
+                        part.strip_prefix("extension:").map_or(("part", part), |name| ("extension", name));
                     let part = redact(part, owner);
                     Subject { key, kind, name: part, executable: String::new(), inside: name.clone() }
                 }
@@ -207,7 +211,8 @@ pub fn explain_prompt(subjects: &[Subject], language: &str) -> String {
         #[serde(flatten)]
         subject: &'a Subject,
     }
-    let list: Vec<Numbered> = subjects.iter().enumerate().map(|(i, subject)| Numbered { id: i.to_string(), subject }).collect();
+    let list: Vec<Numbered> =
+        subjects.iter().enumerate().map(|(i, subject)| Numbered { id: i.to_string(), subject }).collect();
     format!(
         "Explain every program in the list. Write in this language: {language}.\n\
         - name: the name people know it by, up to 28 characters, such as Google Chrome for com.google.Chrome. Never an identifier.\n\
@@ -254,7 +259,8 @@ pub fn read_explanations(answer: &Value, subjects: &[Subject]) -> Result<HashMap
     let answer = Answer::deserialize(answer).map_err(|_| UNREADABLE)?;
     let known = |item: Item| {
         let subject = subjects.get(item.id.parse::<usize>().ok()?)?;
-        let label = Label { name: tidy(&item.name, 40), what: tidy(&item.what, 200), on_close: tidy(&item.on_close, 200) };
+        let label =
+            Label { name: tidy(&item.name, 40), what: tidy(&item.what, 200), on_close: tidy(&item.on_close, 200) };
         Some((subject.key.clone(), label))
     };
     Ok(answer.programs.into_iter().filter_map(known).collect())
@@ -277,7 +283,12 @@ pub fn merge(kind: Kind, local: &Label, ai: &Label) -> Label {
 }
 
 /// The prompt, and the app id behind each number in it.
-pub fn diagnose_prompt(reading: &Reading, labels: &HashMap<String, Label>, owner: &Owner, language: &str) -> (String, Vec<String>) {
+pub fn diagnose_prompt(
+    reading: &Reading,
+    labels: &HashMap<String, Label>,
+    owner: &Owner,
+    language: &str,
+) -> (String, Vec<String>) {
     let s = &reading.snapshot;
     let mb = |bytes: u64| bytes >> 20;
     let percent = |part: u64, all: u64| (100.0 * part as f64 / all.max(1) as f64).round();
@@ -409,15 +420,28 @@ pub mod tests {
             p(1, 0, &["/sbin/systemd"], "/init.scope", 1),
             p(10, 1, &["/usr/share/ed/ed", "/home/ana/clients/acme/secret-plan.txt"], &editor, 200),
             p(11, 10, &["/usr/share/ed/ed", "/home/ana/.ed/extensions/pub.big-thing-1.2.3/x.js"], &editor, 900),
-            p(20, 1, &["/usr/bin/mysqld", "--password=hunter2", "--host=ana-laptop"], "/system.slice/mysql.service", 300),
-            p(30, 1, &["/usr/bin/python3", "/home/ana/index.py", "--token", "hunter2"], &format!("{SCOPE}run-1.scope"), 50),
+            p(
+                20,
+                1,
+                &["/usr/bin/mysqld", "--password=hunter2", "--host=ana-laptop"],
+                "/system.slice/mysql.service",
+                300,
+            ),
+            p(
+                30,
+                1,
+                &["/usr/bin/python3", "/home/ana/index.py", "--token", "hunter2"],
+                &format!("{SCOPE}run-1.scope"),
+                50,
+            ),
             p(35, 1, &["/home/ana/acme-build/buildd"], &format!("{SCOPE}run-3.scope"), 50),
             p(40, 1, &["postgres"], &format!("/system.slice/docker-{}.scope", "ab".repeat(32)), 60),
             p(50, 1, &["/usr/bin/tiny"], &format!("{SCOPE}run-2.scope"), 1),
         ];
         procs[0].comm = "systemd".into();
         let apps = group(&procs, &HashMap::new());
-        let snapshot = Snapshot { procs, mem_total: 32 << 30, mem_used: 8 << 30, cores: vec![0.0; 8], ..Default::default() };
+        let snapshot =
+            Snapshot { procs, mem_total: 32 << 30, mem_used: 8 << 30, cores: vec![0.0; 8], ..Default::default() };
         Reading { snapshot, apps }
     }
     pub fn image(id: &str) -> Option<String> {
@@ -496,7 +520,10 @@ pub mod tests {
         let answer = json!({"summary": "Tudo bem.", "suggestions": [tip("77", "close"), tip("1", "close"), tip("0", "keep"), tip("2", "restart"), tip("3", "close")]});
         let diagnosis = read_diagnosis(&answer, &ids).unwrap();
         assert_eq!(diagnosis.suggestions.len(), 3, "at most three");
-        assert_eq!(diagnosis.suggestions[0], Suggestion { app_id: ids[1].clone(), advice: Advice::Close, why: "Pesa muito.".into() });
+        assert_eq!(
+            diagnosis.suggestions[0],
+            Suggestion { app_id: ids[1].clone(), advice: Advice::Close, why: "Pesa muito.".into() }
+        );
         let odd = json!({"summary": "x", "suggestions": [tip("0", "rm -rf /")]});
         assert!(read_diagnosis(&odd, &ids).is_err(), "an unknown action is not an action");
     }

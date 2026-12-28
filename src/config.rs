@@ -68,10 +68,19 @@ impl Config {
         if self.ai.provider == Provider::OpenaiCompatible && (self.ai.base_url.is_none() || self.ai.model.is_none()) {
             return Err("the openai-compatible provider needs base_url and model");
         }
+        let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"];
+        if let (Some(url), Some(_)) = (&self.ai.base_url, &self.ai.api_key_env)
+            && !url.starts_with("https://")
+            && !local.iter().any(|host| url.strip_prefix(host).is_some_and(|rest| rest.starts_with([':', '/'])))
+        {
+            return Err("base_url has to start with https, or the key would travel in the open");
+        }
         let is_name = |name: &String| name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
         if !self.ai.api_key_env.as_ref().is_none_or(is_name) {
             // Does not repeat the value: it may be a real key.
-            return Err("api_key_env is the name of an environment variable, such as OPENROUTER_API_KEY, not the key itself");
+            return Err(
+                "api_key_env is the name of an environment variable, such as OPENROUTER_API_KEY, not the key itself",
+            );
         }
         Ok(())
     }
@@ -145,11 +154,18 @@ mod tests {
             ("[ai]\nprovder = \"off\"", "provder"),
             ("refresh_ms = 10", "refresh_ms"),
             ("[ai]\nprovider = \"openai-compatible\"", "model"),
+            ("[ai]\nbase_url = \"http://ai.example.org/v1\"\napi_key_env = \"KEY\"", "https"),
             ("[ai]\napi_key_env = \"sk-ant-api03-abc\"", "api_key_env"),
         ] {
             let error = read("mistake", text).unwrap_err();
             assert!(error.contains("config.toml") && error.contains(wanted), "{text:?} gave {error}");
         }
+    }
+
+    #[test]
+    fn a_server_on_this_machine_needs_no_encryption() {
+        let text = "[ai]\nbase_url = \"http://localhost:11434/v1\"\napi_key_env = \"KEY\"";
+        assert!(read("local", text).is_ok());
     }
 
     #[test]

@@ -217,7 +217,10 @@ pub fn leaf(cgroup: &str) -> &str {
 
 /// Short id when the cgroup belongs to a Docker, Podman or Kubernetes container.
 pub fn container_id(cgroup: &str) -> Option<&str> {
-    cgroup.split(['/', '-', '.', ':']).rfind(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).map(|s| &s[..12])
+    cgroup
+        .split(['/', '-', '.', ':'])
+        .rfind(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(|s| &s[..12])
 }
 
 /// Unit name as systemd spells it, escapes included, so that `systemctl` accepts it.
@@ -453,8 +456,20 @@ mod tests {
             p(1, 0, "systemd", &["/sbin/init"], "/init.scope"),
             p(2, 0, "kthreadd", &[], "/"),
             p(50, 2, "kworker/0:1", &[], "/"),
-            p(900, 1, "systemd", &["/usr/lib/systemd/systemd", "--user"], &format!("{}init.scope", APP.replace("app.slice/", ""))),
-            p(1000, 900, "gnome-shell", &["/usr/bin/gnome-shell"], "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@x11.service"),
+            p(
+                900,
+                1,
+                "systemd",
+                &["/usr/lib/systemd/systemd", "--user"],
+                &format!("{}init.scope", APP.replace("app.slice/", "")),
+            ),
+            p(
+                1000,
+                900,
+                "gnome-shell",
+                &["/usr/bin/gnome-shell"],
+                "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@x11.service",
+            ),
         ]
     }
     fn run(extra: Vec<Proc>) -> Vec<App> {
@@ -485,8 +500,20 @@ mod tests {
     fn browser_split_over_two_scopes_is_one_app() {
         let apps = run(vec![
             p(6153, 1000, "chrome", &["/opt/google/chrome/chrome"], &format!("{APP}app-com.google.Chrome-6153.scope")),
-            p(6175, 6153, "chrome", &["/opt/google/chrome/chrome --type=zygote"], &format!("{APP}app-gnome-google\\x2dchrome-6153.scope")),
-            p(6200, 6175, "chrome", &["/opt/google/chrome/chrome --type=renderer --lang=en"], &format!("{APP}app-gnome-google\\x2dchrome-6153.scope")),
+            p(
+                6175,
+                6153,
+                "chrome",
+                &["/opt/google/chrome/chrome --type=zygote"],
+                &format!("{APP}app-gnome-google\\x2dchrome-6153.scope"),
+            ),
+            p(
+                6200,
+                6175,
+                "chrome",
+                &["/opt/google/chrome/chrome --type=renderer --lang=en"],
+                &format!("{APP}app-gnome-google\\x2dchrome-6153.scope"),
+            ),
         ]);
         let chrome = app_of(&apps, 6153);
         assert_eq!(chrome.id, "desktop:com.google.Chrome");
@@ -569,7 +596,10 @@ mod tests {
         let apps = run(vec![
             p(500, 1, "gdm3", &["/usr/sbin/gdm3"], "/system.slice/gdm.service"),
             p(501, 500, "gdm-session-wor", &["gdm-session-worker"], "/user.slice/user-1000.slice/session-3.scope"),
-            tty(p(502, 501, "Xorg", &["/usr/lib/xorg/Xorg", "vt2"], "/user.slice/user-1000.slice/session-3.scope"), 4 << 8 | 2),
+            tty(
+                p(502, 501, "Xorg", &["/usr/lib/xorg/Xorg", "vt2"], "/user.slice/user-1000.slice/session-3.scope"),
+                4 << 8 | 2,
+            ),
         ]);
         assert_eq!(app_of(&apps, 501).id, "service:gdm");
         assert_eq!(app_of(&apps, 502).id, "program:Xorg");
@@ -612,22 +642,63 @@ mod tests {
             mem(p(100, 1000, "code", &[code], &scope), 200),
             mem(p(110, 100, "code", &["/usr/share/code/code --type=renderer --user-data-dir=/x"], &scope), 400),
             mem(p(111, 100, "code", &["/usr/share/code/code --type=renderer --extension-process"], &scope), 30),
-            mem(p(120, 100, "code", &[code, "/home/ana/.vscode/extensions/ms-python.vscode-pylance-2026.4.1/dist/server.bundle.js"], &scope), 1800),
-            mem(p(130, 100, "code", &[code, "/usr/share/code/resources/app/extensions/node_modules/typescript/lib/tsserver.js"], &scope), 100),
-            mem(p(131, 100, "code", &[code, "/usr/share/code/resources/app/extensions/node_modules/typescript/lib/tsserver.js"], &scope), 50),
+            mem(
+                p(
+                    120,
+                    100,
+                    "code",
+                    &[code, "/home/ana/.vscode/extensions/ms-python.vscode-pylance-2026.4.1/dist/server.bundle.js"],
+                    &scope,
+                ),
+                1800,
+            ),
+            mem(
+                p(
+                    130,
+                    100,
+                    "code",
+                    &[code, "/usr/share/code/resources/app/extensions/node_modules/typescript/lib/tsserver.js"],
+                    &scope,
+                ),
+                100,
+            ),
+            mem(
+                p(
+                    131,
+                    100,
+                    "code",
+                    &[code, "/usr/share/code/resources/app/extensions/node_modules/typescript/lib/tsserver.js"],
+                    &scope,
+                ),
+                50,
+            ),
         ]);
         let editor = app_of(&apps, 100);
         assert_eq!(editor.mem, 2580 * MB);
         let parts: Vec<(&str, u64)> = editor.parts.iter().map(|p| (p.key.as_str(), p.mem / MB)).collect();
         assert_eq!(
             parts,
-            [("extension:ms-python.vscode-pylance", 1800), ("window", 400), ("main", 200), ("tsserver.js", 150), ("extension", 30)]
+            [
+                ("extension:ms-python.vscode-pylance", 1800),
+                ("window", 400),
+                ("main", 200),
+                ("tsserver.js", 150),
+                ("extension", 30)
+            ]
         );
     }
 
     #[test]
     fn weight_follows_the_worse_of_memory_and_cpu() {
-        let app = |mem, cpu| App { id: "x".into(), kind: Kind::Program, pids: vec![], roots: vec![], cpu, mem, parts: vec![] };
+        let app = |mem, cpu| App {
+            id: "x".into(),
+            kind: Kind::Program,
+            pids: vec![],
+            roots: vec![],
+            cpu,
+            mem,
+            parts: vec![],
+        };
         for (mem, cpu, want) in [
             (100, 15.0, Weight::High),
             (100, 0.0, Weight::High),

@@ -13,9 +13,9 @@ use config::{Config, Provider};
 use names::{Label, LocalNames};
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind, MouseEventKind};
 use ratatui::crossterm::execute;
+use setup::Choice;
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use setup::Choice;
 use std::io::{IsTerminal, Write as _, stdin, stdout};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -130,7 +130,9 @@ fn config_file() -> PathBuf {
 
 /// Asks once which AI to use. `None` when the user has to finish the file first.
 fn first_start() -> Result<Option<Config>, String> {
-    let installed = |tool: &str| std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|dir| dir.join(tool).is_file());
+    let installed = |tool: &str| {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|dir| dir.join(tool).is_file())
+    };
     let (mut input, mut output) = (stdin().lock(), stdout());
     let choice = setup::ask(&mut input, &mut output, installed).map_err(|e| e.to_string())?;
     let mut language = system_language();
@@ -141,7 +143,10 @@ fn first_start() -> Result<Option<Config>, String> {
     let provider = if let Choice::Provider(provider) = choice { provider } else { Provider::Off };
     config::create(&file, provider, &language)?;
     if choice == Choice::EditFile {
-        print(&format!("\nSet provider, base_url, model and api_key_env in this file, then start telltop again:\n  {}\n", file.display()));
+        print(&format!(
+            "\nSet provider, base_url, model and api_key_env in this file, then start telltop again:\n  {}\n",
+            file.display()
+        ));
         return Ok(None);
     }
     config::load(&file)
@@ -184,17 +189,15 @@ fn run(terminal: &mut ratatui::DefaultTerminal, setup: Setup) -> std::io::Result
         for msg in std::iter::once(first).chain(rx.try_iter()) {
             let now = Instant::now();
             match msg {
-                Msg::Input(Event::Key(key)) if key.kind != KeyEventKind::Release => {
-                    match ui.key(key, now) {
-                        Action::None => {}
-                        Action::Quit => return Ok(()),
-                        Action::Signal { targets, force } => {
-                            ui.signalled(actions::signal(&targets, force), now);
-                            _ = look_now.send(());
-                        }
-                        Action::Diagnose(id) => diagnose(id, &ui, &setup, &tx),
+                Msg::Input(Event::Key(key)) if key.kind != KeyEventKind::Release => match ui.key(key, now) {
+                    Action::None => {}
+                    Action::Quit => return Ok(()),
+                    Action::Signal { targets, force } => {
+                        ui.signalled(actions::signal(&targets, force), now);
+                        _ = look_now.send(());
                     }
-                }
+                    Action::Diagnose(id) => diagnose(id, &ui, &setup, &tx),
+                },
                 Msg::Input(Event::Mouse(mouse)) => ui.mouse(mouse, now),
                 Msg::Input(_) => {}
                 Msg::Reading(reading) => {
@@ -270,7 +273,9 @@ fn find_names(rx: &Receiver<Task>, to_self: &SyncSender<Task>, tx: &Sender<Msg>,
         let Some(reading) = &latest else { continue };
         let subjects = if setup.ai() { ai::subjects(reading, |id| names.image(id), &owner) } else { Vec::new() };
         let mut labels = explainer.labels(reading, &names, &subjects);
-        labels.values_mut().for_each(|l| *l = Label { name: ui::clean(&l.name), what: ui::clean(&l.what), on_close: ui::clean(&l.on_close) });
+        labels.values_mut().for_each(|l| {
+            *l = Label { name: ui::clean(&l.name), what: ui::clean(&l.what), on_close: ui::clean(&l.on_close) }
+        });
         // Only news, because every message costs a redraw.
         labels.retain(|key, label| sent.get(key) != Some(label));
         if !labels.is_empty() {
@@ -294,7 +299,10 @@ fn find_names(rx: &Receiver<Task>, to_self: &SyncSender<Task>, tx: &Sender<Msg>,
             });
         }
         if asking > 0 {
-            _ = tx.send(Msg::Notice(format!("Asking the AI about {asking} {}…", if asking == 1 { "program" } else { "programs" })));
+            _ = tx.send(Msg::Notice(format!(
+                "Asking the AI about {asking} {}…",
+                if asking == 1 { "program" } else { "programs" }
+            )));
         }
     }
 }
@@ -362,7 +370,13 @@ fn show_prompt(setup: &Setup) {
     _ = writeln!(out, "\n# Instructions in every request\n\n{}", ai::SYSTEM);
     let batches: Vec<_> = subjects.chunks(ai::BATCH).collect();
     for (i, batch) in batches.iter().enumerate() {
-        _ = writeln!(out, "\n# To explain programs, {} of {}\n\n{}", i + 1, batches.len(), ai::explain_prompt(batch, &setup.language));
+        _ = writeln!(
+            out,
+            "\n# To explain programs, {} of {}\n\n{}",
+            i + 1,
+            batches.len(),
+            ai::explain_prompt(batch, &setup.language)
+        );
     }
     let (prompt, _) = ai::diagnose_prompt(&reading, &labels, &Owner::of_this_machine(), &setup.language);
     _ = writeln!(out, "\n# When you press a\n\n{prompt}");

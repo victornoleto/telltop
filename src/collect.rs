@@ -220,7 +220,8 @@ impl Collector {
             .iter()
             .map(|c| {
                 let idle = c.idle + c.iowait.unwrap_or(0);
-                let busy = c.user + c.nice + c.system + c.irq.unwrap_or(0) + c.softirq.unwrap_or(0) + c.steal.unwrap_or(0);
+                let busy =
+                    c.user + c.nice + c.system + c.irq.unwrap_or(0) + c.softirq.unwrap_or(0) + c.steal.unwrap_or(0);
                 (busy, busy + idle)
             })
             .collect();
@@ -325,7 +326,9 @@ fn cgroup_memory(stat: &str) -> u64 {
 fn cpu_temp_file() -> Option<PathBuf> {
     fs::read_dir("/sys/class/hwmon").ok()?.flatten().find_map(|entry| {
         let name = fs::read_to_string(entry.path().join("name")).ok()?;
-        ["coretemp", "k10temp", "zenpower", "cpu_thermal"].contains(&name.trim()).then(|| entry.path().join("temp1_input"))
+        ["coretemp", "k10temp", "zenpower", "cpu_thermal"]
+            .contains(&name.trim())
+            .then(|| entry.path().join("temp1_input"))
     })
 }
 
@@ -389,14 +392,22 @@ mod tests {
 
         child.kill().unwrap();
         std::thread::sleep(Duration::from_millis(50));
-        assert!(!collector.sample().procs.iter().any(|p| p.pid == pid), "an ended process waiting for its parent is not listed");
+        assert!(
+            !collector.sample().procs.iter().any(|p| p.pid == pid),
+            "an ended process waiting for its parent is not listed"
+        );
         child.wait().unwrap();
     }
 
     #[test]
     fn a_busy_process_shows_its_share_of_the_whole_machine() {
         let mut collector = Collector::new();
-        let mut child = Command::new("sh").args(["-c", "while :; do :; done"]).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap();
+        let mut child = Command::new("sh")
+            .args(["-c", "while :; do :; done"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
         std::thread::sleep(Duration::from_millis(50));
         let cores = collector.sample().cores.len() as f64;
         // Long enough for the 10 ms kernel clock ticks to be a small error.
@@ -445,7 +456,10 @@ mod tests {
     fn what_is_read_by_hand_matches_the_library() {
         let me = procfs::process::Process::myself().unwrap();
         let (mine, theirs) = (read_stat(me.pid).unwrap(), me.stat().unwrap());
-        assert_eq!((mine.comm, mine.ppid, mine.starttime, mine.tty_nr), (theirs.comm, theirs.ppid, theirs.starttime, theirs.tty_nr));
+        assert_eq!(
+            (mine.comm, mine.ppid, mine.starttime, mine.tty_nr),
+            (theirs.comm, theirs.ppid, theirs.starttime, theirs.tty_nr)
+        );
         assert_eq!(read_args(me.pid), me.cmdline().unwrap());
         assert_eq!(owner(me.pid), me.uid().unwrap());
         assert!(read_args(2).is_empty(), "kernel threads have none");

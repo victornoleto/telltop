@@ -30,7 +30,8 @@ impl LocalNames {
             for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
                 let path = entry.path();
                 if path.extension().is_some_and(|e| e == "desktop")
-                    && let (Some(stem), Ok(text)) = (path.file_stem().and_then(|s| s.to_str()), fs::read_to_string(&path))
+                    && let (Some(stem), Ok(text)) =
+                        (path.file_stem().and_then(|s| s.to_str()), fs::read_to_string(&path))
                 {
                     index_desktop(&mut desktop, stem, &text, language);
                 }
@@ -65,10 +66,21 @@ impl LocalNames {
             }
         }
         if !containers.is_empty() {
-            let found = run(Command::new("timeout").args(["5", "docker", "ps", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}\t{{.Image}}"]));
+            let found = run(Command::new("timeout").args([
+                "5",
+                "docker",
+                "ps",
+                "--no-trunc",
+                "--format",
+                "{{.ID}}\t{{.Names}}\t{{.Image}}",
+            ]));
             let mut found = parse_containers(&found);
             for id in containers {
-                let label = found.remove(&id).unwrap_or(Label { name: format!("container {id}"), what: String::new(), ..Default::default() });
+                let label = found.remove(&id).unwrap_or(Label {
+                    name: format!("container {id}"),
+                    what: String::new(),
+                    ..Default::default()
+                });
                 self.asked.insert(format!("container:{id}"), label);
             }
         }
@@ -86,7 +98,11 @@ impl LocalNames {
         let id = app.id.split_once(':').map_or(app.id.as_str(), |(_, id)| id);
         let label = match app.kind {
             Kind::Kernel => {
-                return Label { name: "Linux kernel".into(), what: "The core of the system. It cannot be closed.".into(), ..Default::default() };
+                return Label {
+                    name: "Linux kernel".into(),
+                    what: "The core of the system. It cannot be closed.".into(),
+                    ..Default::default()
+                };
             }
             Kind::Desktop => self
                 .desktop
@@ -130,17 +146,22 @@ fn index_desktop(index: &mut HashMap<String, Label>, stem: &str, text: &str, lan
     let full = language.replace('-', "_");
     let short = full.split('_').next().unwrap_or_default();
     let localized = |key: &str| {
-        [format!("{key}[{full}]"), format!("{key}[{short}]"), key.to_string()].iter().find_map(|k| fields.get(k.as_str()).copied())
+        [format!("{key}[{full}]"), format!("{key}[{short}]"), key.to_string()]
+            .iter()
+            .find_map(|k| fields.get(k.as_str()).copied())
     };
     let Some(name) = localized("Name") else { return };
-    let label = Label { name: name.into(), what: localized("Comment").unwrap_or_default().into(), ..Default::default() };
+    let label =
+        Label { name: name.into(), what: localized("Comment").unwrap_or_default().into(), ..Default::default() };
 
     let command = fields
         .get("Exec")
         .and_then(|exec| exec.split_whitespace().find(|w| *w != "env" && !w.contains('=')))
         .map(|path| path.trim_matches('"').rsplit('/').next().unwrap_or(path).to_lowercase())
         // Launchers shared by many programs would give all of them the same name.
-        .filter(|c| !["sh", "bash", "python3", "flatpak", "snap", "gapplication", "gnome-control-center"].contains(&c.as_str()));
+        .filter(|c| {
+            !["sh", "bash", "python3", "flatpak", "snap", "gapplication", "gnome-control-center"].contains(&c.as_str())
+        });
     index.insert(stem.to_lowercase(), label.clone());
     // Hidden entries are link handlers and helpers, not the program itself.
     if fields.get("NoDisplay").is_some_and(|v| v.eq_ignore_ascii_case("true")) {
@@ -177,7 +198,10 @@ fn parse_containers(text: &str) -> HashMap<String, Label> {
         .filter_map(|line| {
             let mut columns = line.split('\t');
             let (id, name, image) = (columns.next()?, columns.next()?, columns.next()?);
-            Some((id.get(..12)?.to_string(), Label { name: name.into(), what: format!("{RUNNING}{image}"), ..Default::default() }))
+            Some((
+                id.get(..12)?.to_string(),
+                Label { name: name.into(), what: format!("{RUNNING}{image}"), ..Default::default() },
+            ))
         })
         .collect()
 }
@@ -207,15 +231,23 @@ mod tests {
 
     #[test]
     fn desktop_file_gives_name_and_translated_comment() {
-        let label = names(&[("org.example.Browser", BROWSER)], "pt-BR").label(&app("desktop:org.example.Browser", Kind::Desktop));
-        assert_eq!(label, Label { name: "Web Browser".into(), what: "Acessar a internet".into(), ..Default::default() });
-        let label = names(&[("org.example.Browser", BROWSER)], "de").label(&app("desktop:org.example.Browser", Kind::Desktop));
+        let label = names(&[("org.example.Browser", BROWSER)], "pt-BR")
+            .label(&app("desktop:org.example.Browser", Kind::Desktop));
+        assert_eq!(
+            label,
+            Label { name: "Web Browser".into(), what: "Acessar a internet".into(), ..Default::default() }
+        );
+        let label =
+            names(&[("org.example.Browser", BROWSER)], "de").label(&app("desktop:org.example.Browser", Kind::Desktop));
         assert_eq!(label.what, "Access the Internet");
     }
 
     #[test]
     fn an_app_without_a_matching_file_is_found_by_its_command_or_keeps_a_readable_name() {
-        let names = names(&[("editor", "[Desktop Entry]\nName=Nice Editor\nExec=/usr/share/ed/vscodium --new-window %F\n")], "en");
+        let names = names(
+            &[("editor", "[Desktop Entry]\nName=Nice Editor\nExec=/usr/share/ed/vscodium --new-window %F\n")],
+            "en",
+        );
         assert_eq!(names.label(&app("desktop:com.example.VSCodium", Kind::Desktop)).name, "Nice Editor");
         assert_eq!(names.label(&app("program:vscodium", Kind::Program)).name, "Nice Editor");
         assert_eq!(names.label(&app("desktop:org.gnome.Unknown", Kind::Desktop)).name, "Unknown");
@@ -230,7 +262,10 @@ mod tests {
 
     #[test]
     fn a_hidden_link_handler_does_not_name_the_program() {
-        let names = names(&[("tool-url", "[Desktop Entry]\nName=Tool URL Handler\nExec=/usr/bin/tool --url %u\nNoDisplay=true\n")], "en");
+        let names = names(
+            &[("tool-url", "[Desktop Entry]\nName=Tool URL Handler\nExec=/usr/bin/tool --url %u\nNoDisplay=true\n")],
+            "en",
+        );
         assert_eq!(names.label(&app("program:tool", Kind::Program)).name, "tool");
         assert_eq!(names.label(&app("desktop:tool-url", Kind::Desktop)).name, "Tool URL Handler");
     }
@@ -245,10 +280,19 @@ mod tests {
 
     #[test]
     fn unit_and_container_output_is_read() {
-        let units = parse_units("Id=redis-server.service\nDescription=Advanced key-value store\n\nId=x.service\nDescription=x.service\n");
+        let units = parse_units(
+            "Id=redis-server.service\nDescription=Advanced key-value store\n\nId=x.service\nDescription=x.service\n",
+        );
         assert_eq!(units, HashMap::from([("redis-server".into(), "Advanced key-value store".into())]));
         let found = parse_containers("4d9a82ddc130ef977e86bd99\tshop-db-1\tpostgres:18-alpine\nbroken line\n");
         assert_eq!(image_of(&found["4d9a82ddc130"]), Some("postgres:18-alpine".into()));
-        assert_eq!(found["4d9a82ddc130"], Label { name: "shop-db-1".into(), what: "Container running postgres:18-alpine".into(), ..Default::default() });
+        assert_eq!(
+            found["4d9a82ddc130"],
+            Label {
+                name: "shop-db-1".into(),
+                what: "Container running postgres:18-alpine".into(),
+                ..Default::default()
+            }
+        );
     }
 }

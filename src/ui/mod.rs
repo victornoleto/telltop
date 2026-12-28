@@ -8,8 +8,8 @@ pub use draw::draw;
 pub use format::{clean, fit, size};
 pub use theme::Theme;
 
-use crate::ai::{Diagnosis, Suggestion};
 use crate::actions::{Me, Target, Verdict, verdict};
+use crate::ai::{Diagnosis, Suggestion};
 use crate::collect::Snapshot;
 use crate::group::{App, Proc};
 use crate::names::Label;
@@ -90,7 +90,10 @@ pub enum Answer {
 pub enum Action {
     None,
     Quit,
-    Signal { targets: Vec<Target>, force: bool },
+    Signal {
+        targets: Vec<Target>,
+        force: bool,
+    },
     /// Ask the AI, and give the answer to `diagnosed` with this number.
     Diagnose(u64),
 }
@@ -210,7 +213,11 @@ impl Ui {
         let (name, size, on_close) = match pid {
             None => {
                 let count = app.pids.len();
-                let size = format!("{count} {}, {} of memory", if count == 1 { "process" } else { "processes" }, size(app.mem));
+                let size = format!(
+                    "{count} {}, {} of memory",
+                    if count == 1 { "process" } else { "processes" },
+                    size(app.mem)
+                );
                 (label.name, size, label.on_close)
             }
             Some(pid) => {
@@ -229,7 +236,9 @@ impl Ui {
             (KeyCode::Char('y'), Stage::Ask, Verdict::Allowed { first, .. }) => {
                 return Action::Signal { targets: first.clone(), force: false };
             }
-            (KeyCode::Char('f'), Stage::Stubborn(left), _) => return Action::Signal { targets: left.clone(), force: true },
+            (KeyCode::Char('f'), Stage::Stubborn(left), _) => {
+                return Action::Signal { targets: left.clone(), force: true };
+            }
             (KeyCode::Esc | KeyCode::Char('n' | 'q'), ..) => self.leave_closing(),
             _ => {}
         }
@@ -269,7 +278,9 @@ impl Ui {
         let current = self.selected.take().filter(|_| self.moved);
         let place = current.and_then(|id| before.iter().position(|row| *row == id));
         self.selected = place
-            .and_then(|at| before[at..].iter().chain(before[..at].iter().rev()).find(|id| self.rows.contains(id)).cloned())
+            .and_then(|at| {
+                before[at..].iter().chain(before[..at].iter().rev()).find(|id| self.rows.contains(id)).cloned()
+            })
             .or_else(|| self.rows.first().cloned());
         if self.selected != selected {
             // The program on screen ended. Its neighbour's detail would look like the same page.
@@ -284,7 +295,8 @@ impl Ui {
     fn matches(&self, app: &App) -> bool {
         let wanted = self.filter.to_lowercase();
         let label = self.label(app);
-        wanted.is_empty() || [&label.name, &label.what, &app.id].iter().any(|text| text.to_lowercase().contains(&wanted))
+        wanted.is_empty()
+            || [&label.name, &label.what, &app.id].iter().any(|text| text.to_lowercase().contains(&wanted))
     }
 
     pub fn key(&mut self, key: KeyEvent, now: Instant) -> Action {
@@ -534,7 +546,8 @@ pub mod tests {
 
     #[test]
     fn heaviest_first_and_c_sorts_by_cpu() {
-        let (mut ui, now) = started(vec![app("program:a", 10, 9.0), app("program:b", 900, 0.0), app("program:c", 50, 3.0)]);
+        let (mut ui, now) =
+            started(vec![app("program:a", 10, 9.0), app("program:b", 900, 0.0), app("program:c", 50, 3.0)]);
         assert_eq!(ui.rows, ["program:b", "program:c", "program:a"]);
         press(&mut ui, KeyCode::Char('c'), now);
         assert_eq!(ui.rows, ["program:a", "program:c", "program:b"]);
@@ -544,7 +557,8 @@ pub mod tests {
 
     #[test]
     fn order_holds_while_moving_and_catches_up_afterwards() {
-        let (mut ui, now) = started(vec![app("program:a", 300, 0.0), app("program:b", 200, 0.0), app("program:c", 100, 0.0)]);
+        let (mut ui, now) =
+            started(vec![app("program:a", 300, 0.0), app("program:b", 200, 0.0), app("program:c", 100, 0.0)]);
         press(&mut ui, KeyCode::Down, now);
         assert_eq!(ui.selected.as_deref(), Some("program:b"));
 
@@ -559,7 +573,8 @@ pub mod tests {
 
     #[test]
     fn when_the_selected_program_ends_a_neighbour_is_selected() {
-        let (mut ui, now) = started(vec![app("program:a", 300, 0.0), app("program:b", 200, 0.0), app("program:c", 100, 0.0)]);
+        let (mut ui, now) =
+            started(vec![app("program:a", 300, 0.0), app("program:b", 200, 0.0), app("program:c", 100, 0.0)]);
         press(&mut ui, KeyCode::Down, now);
         ui.update(reading(vec![app("program:a", 300, 0.0), app("program:c", 100, 0.0)]), now);
         assert_eq!(ui.selected.as_deref(), Some("program:c"));
@@ -571,8 +586,12 @@ pub mod tests {
 
     #[test]
     fn filter_looks_at_name_explanation_and_id() {
-        let (mut ui, now) = started(vec![app("program:a", 300, 0.0), app("program:redis", 200, 0.0), app("program:c", 100, 0.0)]);
-        ui.labels.insert("program:a".into(), Label { name: "Web Browser".into(), what: "Opens pages".into(), ..Default::default() });
+        let (mut ui, now) =
+            started(vec![app("program:a", 300, 0.0), app("program:redis", 200, 0.0), app("program:c", 100, 0.0)]);
+        ui.labels.insert(
+            "program:a".into(),
+            Label { name: "Web Browser".into(), what: "Opens pages".into(), ..Default::default() },
+        );
         let filter = |ui: &mut Ui, text: &str| {
             press(ui, KeyCode::Char('/'), now);
             text.chars().for_each(|c| _ = press(ui, KeyCode::Char(c), now));
@@ -633,7 +652,10 @@ pub mod tests {
             Part { key: "main".into(), pids: vec![1], cpu: 0.2, mem: 1786 << 20 },
         ];
         let (mut ui, _) = started(vec![editor, app("program:small", 20, 0.0)]);
-        ui.labels.insert("desktop:editor".into(), Label { name: "VS Code".into(), what: "Editor de código".into(), ..Default::default() });
+        ui.labels.insert(
+            "desktop:editor".into(),
+            Label { name: "VS Code".into(), what: "Editor de código".into(), ..Default::default() },
+        );
         let screen = screen(&mut ui, 120, 30);
         let row = screen.lines().find(|l| l.contains("VS Code")).expect("row is visible");
         for text in ["Editor de código", "52% vscode-pylance", "3.6 GB", "1.2%", "high"] {
@@ -673,7 +695,16 @@ pub mod tests {
     }
 
     fn proc(pid: i32, ppid: i32, mem_mb: u64) -> Proc {
-        Proc { pid, ppid, start: 7, uid: 1000, comm: "web".into(), args: vec!["web".into()], mem: mem_mb << 20, ..Default::default() }
+        Proc {
+            pid,
+            ppid,
+            start: 7,
+            uid: 1000,
+            comm: "web".into(),
+            args: vec!["web".into()],
+            mem: mem_mb << 20,
+            ..Default::default()
+        }
     }
     fn with_procs(procs: &[Proc]) -> Arc<Reading> {
         let mut web = app("program:web", 100, 0.0);
@@ -682,7 +713,10 @@ pub mod tests {
         web.roots = web.pids.iter().take(1).copied().collect();
         let mut nginx = app("service:nginx", 10, 0.0);
         (nginx.kind, nginx.pids) = (Kind::Service, vec![]);
-        let mut reading = Reading { apps: if procs.is_empty() { vec![nginx] } else { vec![web, nginx] }, snapshot: Snapshot::default() };
+        let mut reading = Reading {
+            apps: if procs.is_empty() { vec![nginx] } else { vec![web, nginx] },
+            snapshot: Snapshot::default(),
+        };
         reading.snapshot.procs = procs.to_vec();
         Arc::new(reading)
     }
@@ -806,7 +840,8 @@ pub mod tests {
     #[test]
     fn a_suggestion_only_opens_the_close_dialog() {
         let apps = || vec![app("program:a", 300, 0.0), app("program:b", 200, 0.0)];
-        let (mut ui, now) = diagnosed(apps(), vec![tip("program:a", Advice::Keep, "x"), tip("program:b", Advice::Close, "y")]);
+        let (mut ui, now) =
+            diagnosed(apps(), vec![tip("program:a", Advice::Keep, "x"), tip("program:b", Advice::Close, "y")]);
         ui.filter = "zzz".into();
         press(&mut ui, KeyCode::Down, now);
         press(&mut ui, KeyCode::Down, now);
@@ -823,7 +858,10 @@ pub mod tests {
 
     #[test]
     fn a_suggestion_for_a_program_that_ended_does_nothing() {
-        let (mut ui, now) = diagnosed(vec![app("program:a", 300, 0.0), app("program:b", 9, 0.0)], vec![tip("program:b", Advice::Close, "y")]);
+        let (mut ui, now) = diagnosed(
+            vec![app("program:a", 300, 0.0), app("program:b", 9, 0.0)],
+            vec![tip("program:b", Advice::Close, "y")],
+        );
         ui.update(reading(vec![app("program:a", 300, 0.0)]), now);
         press(&mut ui, KeyCode::Char('k'), now);
         press(&mut ui, KeyCode::Enter, now);
@@ -880,7 +918,10 @@ pub mod tests {
         let mut evil = app("program:a", 300, 0.0);
         evil.id = "program:a\u{1b}[2J\u{202e}b".into();
         let (mut ui, now) = started(vec![evil]);
-        let mut r = Snapshot { procs: vec![Proc { pid: 1, args: vec!["x\u{1b}]0;t\u{202e}".into()], ..Default::default() }], ..Default::default() };
+        let mut r = Snapshot {
+            procs: vec![Proc { pid: 1, args: vec!["x\u{1b}]0;t\u{202e}".into()], ..Default::default() }],
+            ..Default::default()
+        };
         r.mem_total = 32 * GB;
         ui.update(Arc::new(Reading { snapshot: r, apps: ui.reading.apps.clone() }), now);
         press(&mut ui, KeyCode::Enter, now);
@@ -907,7 +948,10 @@ pub mod tests {
         let mut a = app("program:a", 300, 0.0);
         (a.pids, a.roots) = (vec![50], vec![50]);
         let (mut ui, now) = started(vec![a, app("program:b", 200, 0.0)]);
-        let mut r = Snapshot { procs: vec![Proc { pid: 50, start: 7, uid: 1000, comm: "a".into(), ..Default::default() }], ..Default::default() };
+        let mut r = Snapshot {
+            procs: vec![Proc { pid: 50, start: 7, uid: 1000, comm: "a".into(), ..Default::default() }],
+            ..Default::default()
+        };
         r.mem_total = 32 * GB;
         ui.update(Arc::new(Reading { snapshot: r, apps: ui.reading.apps.clone() }), now);
         press(&mut ui, KeyCode::Enter, now);
@@ -925,9 +969,22 @@ pub mod tests {
         let part = |key: &str| Part { key: key.into(), pids: vec![1], cpu: 0.0, mem: 9 };
         a.parts = vec![part("extension:x.pylance"), part("main")];
         let (mut ui, now) = started(vec![a]);
-        let label = Label { name: "Pylance".into(), what: "Python support in the editor.".into(), ..Default::default() };
+        let label =
+            Label { name: "Pylance".into(), what: "Python support in the editor.".into(), ..Default::default() };
         ui.labels.insert("program:a/extension:x.pylance".into(), label);
         press(&mut ui, KeyCode::Enter, now);
         assert!(screen(&mut ui, 80, 24).contains("Python support in the editor."));
+    }
+
+    #[test]
+    fn titles_and_keys_stand_out_from_the_border() {
+        let (mut ui, _) = started(vec![app("program:a", 300, 0.0)]);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut ui, &Theme::plain())).unwrap();
+        let buffer = terminal.backend().buffer();
+        let dim = |x, y| buffer[(x, y)].modifier.contains(ratatui::style::Modifier::DIM);
+        assert!(dim(0, 0), "the border");
+        assert_eq!((buffer[(2, 0)].symbol(), dim(2, 0)), ("C", false), "CPU");
+        assert_eq!((buffer[(2, 23)].symbol(), dim(2, 23)), ("E", false), "Enter");
     }
 }

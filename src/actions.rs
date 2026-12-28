@@ -31,14 +31,36 @@ pub struct Me {
 
 /// Without these the session or the machine goes down. Names are cut at 15 characters, as the kernel does.
 const VITAL: [&str; 24] = [
-    "systemd", "(sd-pam)", "systemd-logind", "dbus-daemon", "dbus-broker", "dbus-broker-lau", "Xorg", "Xwayland", "gnome-shell",
-    "gnome-session-b", "gdm", "gdm3", "gdm-session-wor", "gdm-x-session", "gdm-wayland-ses", "kwin_wayland", "kwin_x11", "plasmashell",
-    "ksmserver", "sddm", "lightdm", "sway", "Hyprland", "i3",
+    "systemd",
+    "(sd-pam)",
+    "systemd-logind",
+    "dbus-daemon",
+    "dbus-broker",
+    "dbus-broker-lau",
+    "Xorg",
+    "Xwayland",
+    "gnome-shell",
+    "gnome-session-b",
+    "gdm",
+    "gdm3",
+    "gdm-session-wor",
+    "gdm-x-session",
+    "gdm-wayland-ses",
+    "kwin_wayland",
+    "kwin_x11",
+    "plasmashell",
+    "ksmserver",
+    "sddm",
+    "lightdm",
+    "sway",
+    "Hyprland",
+    "i3",
 ];
 
 /// Judges closing a whole app, or only the process `pid` in it. `name` is the container name when there is one.
 pub fn verdict(app: &App, pid: Option<i32>, procs: &[Proc], name: &str, me: Me) -> Verdict {
-    let all: Vec<&Proc> = procs.iter().filter(|p| pid.map_or_else(|| app.pids.contains(&p.pid), |pid| p.pid == pid)).collect();
+    let all: Vec<&Proc> =
+        procs.iter().filter(|p| pid.map_or_else(|| app.pids.contains(&p.pid), |pid| p.pid == pid)).collect();
 
     if app.kind == Kind::Kernel || all.iter().any(|p| p.pid == 1) {
         return Verdict::Protected("It is part of the system.");
@@ -51,10 +73,14 @@ pub fn verdict(app: &App, pid: Option<i32>, procs: &[Proc], name: &str, me: Me) 
         return Verdict::Protected("Your session depends on it.");
     }
 
-    let both = |tool: &str, what: &str| Verdict::Commands(vec![format!("{tool} restart {what}"), format!("{tool} stop {what}")]);
+    let both = |tool: &str, what: &str| {
+        Verdict::Commands(vec![format!("{tool} restart {what}"), format!("{tool} stop {what}")])
+    };
     match (app.kind, app.id.split_once(':')) {
         (Kind::Container, _) => return both("docker", &quote(name)),
-        (Kind::Service, Some(("user-service", unit))) if pid.is_none() => return both("systemctl --user", &quote(unit)),
+        (Kind::Service, Some(("user-service", unit))) if pid.is_none() => {
+            return both("systemctl --user", &quote(unit));
+        }
         (Kind::Service, Some((_, unit))) if pid.is_none() => return both("sudo systemctl", &quote(unit)),
         _ => {}
     }
@@ -90,7 +116,9 @@ pub fn signal(targets: &[Target], force: bool) -> Result<usize, String> {
     let mut refused = None;
     for target in targets {
         // The descriptor pins one process. Checking the start time afterwards proves that it is the right one.
-        let Some(fd) = Pid::from_raw(target.pid).and_then(|pid| pidfd_open(pid, PidfdFlags::empty()).ok()) else { continue };
+        let Some(fd) = Pid::from_raw(target.pid).and_then(|pid| pidfd_open(pid, PidfdFlags::empty()).ok()) else {
+            continue;
+        };
         let start = procfs::process::Process::new(target.pid).and_then(|p| p.stat()).map(|s| s.starttime);
         if start.ok() != Some(target.start) {
             continue;
@@ -118,19 +146,40 @@ mod tests {
     const APP: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/";
 
     fn p(pid: i32, ppid: i32, uid: u32, comm: &str, cgroup: &str) -> Proc {
-        Proc { pid, ppid, uid, start: pid as u64 * 10, comm: comm.into(), args: vec![comm.into()], cgroup: cgroup.into(), ..Default::default() }
+        Proc {
+            pid,
+            ppid,
+            uid,
+            start: pid as u64 * 10,
+            comm: comm.into(),
+            args: vec![comm.into()],
+            cgroup: cgroup.into(),
+            ..Default::default()
+        }
     }
     fn machine() -> Vec<Proc> {
         vec![
             p(1, 0, 0, "systemd", "/init.scope"),
             p(2, 0, 0, "kthreadd", "/"),
             p(90, 1, 1000, "systemd", "/user.slice/user-1000.slice/user@1000.service/init.scope"),
-            p(100, 90, 1000, "gnome-shell", "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@x11.service"),
+            p(
+                100,
+                90,
+                1000,
+                "gnome-shell",
+                "/user.slice/user-1000.slice/user@1000.service/session.slice/org.gnome.Shell@x11.service",
+            ),
             p(200, 100, 1000, "browser", &format!("{APP}app-browser-200.scope")),
             p(201, 200, 1000, "browser", &format!("{APP}app-browser-200.scope")),
             p(202, 201, 1000, "browser", &format!("{APP}app-browser-200.scope")),
             p(300, 1, 33, "nginx", "/system.slice/nginx.service"),
-            p(310, 100, 1000, "indexer", "/user.slice/user-1000.slice/user@1000.service/background.slice/indexer.service"),
+            p(
+                310,
+                100,
+                1000,
+                "indexer",
+                "/user.slice/user-1000.slice/user@1000.service/background.slice/indexer.service",
+            ),
             p(320, 1, 0, "postgres", &format!("/system.slice/docker-{}.scope", "ab".repeat(32))),
             p(400, 100, 1000, "terminal", &format!("{APP}app-terminal-400.scope")),
             p(410, 400, 1000, "bash", &format!("{APP}app-terminal-400.scope")),
@@ -161,7 +210,14 @@ mod tests {
 
     #[test]
     fn what_keeps_the_machine_and_the_session_alive_is_protected() {
-        for (pid, what) in [(1, "init"), (2, "kernel"), (90, "user manager"), (100, "desktop"), (500, "telltop"), (400, "its terminal")] {
+        for (pid, what) in [
+            (1, "init"),
+            (2, "kernel"),
+            (90, "user manager"),
+            (100, "desktop"),
+            (500, "telltop"),
+            (400, "its terminal"),
+        ] {
             for only in [None, Some(pid)] {
                 assert!(matches!(judge(pid, only, ME), Verdict::Protected(_)), "{what} {only:?}");
             }
@@ -178,7 +234,10 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(commands(judge(300, None, ME)), ["sudo systemctl restart nginx", "sudo systemctl stop nginx"]);
-        assert_eq!(commands(judge(310, None, ME)), ["systemctl --user restart indexer", "systemctl --user stop indexer"]);
+        assert_eq!(
+            commands(judge(310, None, ME)),
+            ["systemctl --user restart indexer", "systemctl --user stop indexer"]
+        );
         assert_eq!(commands(judge(320, None, ME)), ["docker restart shop-db", "docker stop shop-db"]);
         assert_eq!(commands(judge(600, None, ME)), ["sudo kill 600"]);
         assert_eq!(commands(judge(300, Some(300), ME)), ["sudo kill 300"]);

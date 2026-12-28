@@ -11,7 +11,11 @@ pub enum Choice {
 }
 
 /// `installed` says which command line tools are on this machine.
-pub fn ask(input: &mut impl BufRead, output: &mut impl Write, installed: impl Fn(&str) -> bool) -> std::io::Result<Choice> {
+pub fn ask(
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+    installed: impl Fn(&str) -> bool,
+) -> std::io::Result<Choice> {
     let mut options = vec![("No AI, only the names this machine already has", Choice::Provider(Provider::Off))];
     if installed("claude") {
         options.push(("Claude Code, with the account you are signed in to", Choice::Provider(Provider::ClaudeCli)));
