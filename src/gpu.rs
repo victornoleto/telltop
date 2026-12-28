@@ -1,13 +1,17 @@
 //! How busy the graphics cards are, and with which programs.
 
 use crate::group::Proc;
+use crate::names::answer;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 /// A card that may sleep stays awake for a few seconds after each question, so it is only asked this often.
 const LET_SLEEP: Duration = Duration::from_secs(10);
+/// Bytes that have to come or go before NVIDIA is asked again who has them.
+const MEMORY_STEP: u64 = 64 << 20;
 
 /// What a card is doing, or all of them together.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -25,6 +29,7 @@ pub struct Graphics {
     cards: Vec<Card>,
     /// What each client of each card had used at the last look.
     counts: HashMap<usize, HashMap<u64, Engines>>,
+    nvidia: Nvidia,
     start: Instant,
 }
 
@@ -60,15 +65,31 @@ struct Client {
     memory: u64,
 }
 
+/// Cards with the driver by NVIDIA, which says nothing in `/proc` and `/sys`, so its own command is asked.
+#[derive(Default)]
+struct Nvidia {
+    command: Vec<String>,
+    /// Folders of the devices in `/sys`. None when the command does not work.
+    cards: Vec<PathBuf>,
+    asked: Option<Instant>,
+    /// The last answer.
+    loads: Vec<Load>,
+    /// Bytes in use when it was last asked about programs.
+    used: u64,
+    /// It cannot tell the programs apart.
+    nameless: bool,
+}
+
 impl Default for Graphics {
     fn default() -> Self {
-        Self { cards: Vec::new(), counts: HashMap::new(), start: Instant::now() }
+        Self { cards: Vec::new(), counts: HashMap::new(), nvidia: Nvidia::default(), start: Instant::now() }
     }
 }
 
 impl Graphics {
     pub fn new() -> Self {
-        Self { cards: cards(Path::new("/sys/class/drm")), ..Self::default() }
+        let nvidia = Nvidia::new(Path::new("/sys/bus/pci/drivers/nvidia"));
+        Self { cards: cards(Path::new("/sys/class/drm")), nvidia, ..Self::default() }
     }
 
     /// Where a process has a card open, once for each client. The kernel only shows this for the user's own processes.
@@ -78,7 +99,7 @@ impl Graphics {
             let target = fs::read_link(file.path()).ok()?;
             let node = target.to_str()?.strip_prefix("/dev/dri/")?;
             let card = self.cards.iter().position(|card| card.nodes.iter().any(|name| name == node))?;
-            if !self.cards[card].is_awake() {
+            if !is_awake(&self.cards[card].folder) {
                 return None;
             }
             let fd = file.file_name().to_str()?.parse().ok()?;
@@ -97,13 +118,18 @@ impl Graphics {
         let mut by_card: Vec<Vec<&Opening>> = vec![Vec::new(); self.cards.len()];
         openings.for_each(|opening| by_card[opening.card].push(opening));
         let look_at = |(card, openings)| self.look_at(card, openings, now);
-        sum_up(by_card.into_iter().enumerate().map(look_at).collect())
+        let mut loads: Vec<Load> = by_card.into_iter().enumerate().map(look_at).collect();
+        // A command takes longer than all the rest, so the first screen does not wait for it.
+        if self.start.elapsed() >= Duration::from_secs(1) {
+            loads.extend(self.nvidia.look());
+        }
+        sum_up(loads)
     }
 
     fn look_at(&mut self, index: usize, openings: Vec<&Opening>, now: u64) -> Load {
         let card = &mut self.cards[index];
         // Any question would wake it up, except the one about memory.
-        if !card.is_awake() {
+        if !is_awake(&card.folder) {
             let known = !openings.is_empty() || card.folder.join("gpu_busy_percent").exists();
             let memory = card.memory().map(|(_, total)| (0, total));
             return Load { percent: known.then_some(0.0), memory, ..Load::default() };
@@ -145,10 +171,6 @@ impl Card {
         fs::read_to_string(self.folder.join(file)).ok().map(|text| text.trim().to_string())
     }
 
-    fn is_awake(&self) -> bool {
-        self.read("power/runtime_status").is_none_or(|status| status != "suspended")
-    }
-
     /// Only the AMD cards say it.
     fn busy(&mut self) -> Option<f64> {
         if let Some((asked, busy)) = self.busy
@@ -168,6 +190,66 @@ impl Card {
         self.read("mem_info_vram_vendor")?;
         let number = |file: &str| self.read(file)?.parse().ok();
         Some((number("mem_info_vram_used")?, number("mem_info_vram_total")?))
+    }
+}
+
+impl Nvidia {
+    /// `driver` is the folder in `/sys` with a link for each of its cards.
+    fn new(driver: &Path) -> Self {
+        let mut cards: Vec<PathBuf> =
+            fs::read_dir(driver).into_iter().flatten().flatten().map(|card| card.path()).collect();
+        cards.retain(|card| card.to_string_lossy().contains(':'));
+        Self { command: vec!["nvidia-smi".into()], cards, ..Self::default() }
+    }
+
+    fn look(&mut self) -> Vec<Load> {
+        if self.cards.is_empty() {
+            return Vec::new();
+        }
+        if !self.cards.iter().any(|card| is_awake(card)) {
+            // Nobody uses a card that sleeps, not even its memory.
+            let idle = |memory: Option<(u64, u64)>| {
+                let memory = memory.map(|(_, total)| (0, total));
+                Load { percent: Some(0.0), memory, ..Load::default() }
+            };
+            let known = self.loads.iter().map(|load| idle(load.memory)).collect();
+            self.loads = if self.loads.is_empty() { vec![idle(None)] } else { known };
+            self.used = 0;
+        } else if self.asked.is_none_or(|asked| asked.elapsed() >= LET_SLEEP) {
+            self.asked = Some(Instant::now());
+            self.ask();
+        }
+        self.loads.clone()
+    }
+
+    fn ask(&mut self) {
+        let command = self.command.clone();
+        let ask = |args: &[&str]| answer(Command::new("timeout").arg("1").args(&command).args(args));
+        let cards = ask(&["--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"]);
+        let mut loads = cards.map(|cards| read_cards(&cards)).unwrap_or_default();
+        if loads.is_empty() {
+            *self = Self::default();
+            return;
+        }
+        // Asking about programs takes three times as long, so only when there is something to explain.
+        let used: u64 = loads.iter().filter_map(|load| load.memory).map(|(used, _)| used).sum();
+        let busy = loads.iter().any(|load| load.percent.is_some_and(|percent| percent >= 10.0));
+        if !self.nameless && (busy || used.abs_diff(self.used) >= MEMORY_STEP) {
+            let programs = ask(&["pmon", "-c", "1", "-s", "um"]);
+            self.nameless = programs.is_none();
+            self.used = used;
+            for (card, pid, percent, memory) in read_programs(&programs.unwrap_or_default()) {
+                if let Some(load) = loads.get_mut(card) {
+                    load.percents.insert(pid, percent);
+                    load.memories.insert(pid, memory);
+                }
+            }
+        } else {
+            for (load, before) in loads.iter_mut().zip(&self.loads) {
+                load.memories.clone_from(&before.memories);
+            }
+        }
+        self.loads = loads;
     }
 }
 
@@ -192,6 +274,11 @@ fn cards(root: &Path) -> Vec<Card> {
         }
     }
     cards
+}
+
+fn is_awake(device: &Path) -> bool {
+    let status = fs::read_to_string(device.join("power/runtime_status"));
+    status.map_or(true, |status| status.trim() != "suspended")
 }
 
 /// Each client once, with the newest process that holds it: `systemd-logind` opens a card and hands it to the desktop.
@@ -241,6 +328,33 @@ fn read_client(fdinfo: &str, now: u64) -> Option<Client> {
         engines: values.iter().filter_map(engine).collect(),
         memory: values.get("memory-vram").copied().unwrap_or(0),
     })
+}
+
+/// One line for each card, such as `47, 1024, 6141`: percent, and MB in use and in total. A card may not say one of them.
+fn read_cards(answer: &str) -> Vec<Load> {
+    let card = |line: &str| {
+        let mut numbers = line.split(',').map(|number| number.trim().parse::<u64>().ok());
+        let (percent, used, total) = (numbers.next()?, numbers.next()?, numbers.next()?);
+        let memory = used.zip(total).map(|(used, total)| (used << 20, total << 20));
+        Some(Load { percent: percent.map(|percent| percent as f64), memory, ..Load::default() })
+    };
+    answer.lines().filter_map(card).collect()
+}
+
+/// The number of the card, the PID, the percent and the bytes of each program. The first line names the columns, which
+/// are not the same in every version.
+fn read_programs(answer: &str) -> Vec<(usize, i32, f64, u64)> {
+    let mut lines = answer.lines();
+    let names: Vec<&str> = lines.next().unwrap_or("").trim_start_matches('#').split_whitespace().collect();
+    let program = |line: &str| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let word = |name: &str| words.get(names.iter().position(|wanted| *wanted == name)?).copied();
+        // A `-` stands for nothing.
+        let percent = word("sm")?.parse().unwrap_or(0.0);
+        let mb: u64 = word("fb")?.parse().unwrap_or(0);
+        Some((word("gpu")?.parse().ok()?, word("pid")?.parse().ok()?, percent, mb << 20))
+    };
+    lines.filter_map(program).collect()
 }
 
 #[cfg(test)]
@@ -427,6 +541,107 @@ mod tests {
         graphics.cards[0].busy = Instant::now().checked_sub(LET_SLEEP).map(|asked| (asked, Some(90.0)));
         assert_eq!(graphics.look([].into_iter()).percent, Some(20.0));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    const PROGRAMS: &str = "\
+# gpu         pid   type     sm    mem    enc    dec    jpg    ofa     fb   ccpm    command \n\
+# Idx           #    C/G      %      %      %      %      %      %     MB     MB    name    \n\
+    0       4066     G      -      -      -      -      -      -      4      0    Xorg           \n\
+    0       7000     C     41     12      -      -      -      -    980      0    python3        \n\
+    1          -     -      -      -      -      -      -      -      -      -    -              \n";
+
+    /// Two cards, and a command that answers with these files and writes down what it was asked.
+    fn two_cards(test: &str, cards: &str, programs: &str) -> (PathBuf, Nvidia) {
+        let root = std::env::temp_dir().join(format!("telltop-nvidia-{}-{test}", std::process::id()));
+        _ = fs::remove_dir_all(&root);
+        for card in ["0000:01:00.0/power", "0000:02:00.0/power", "module"] {
+            fs::create_dir_all(root.join(card)).unwrap();
+        }
+        let script = "cd \"$(dirname \"$0\")\"; echo $1 >> asked; case $1 in pmon) cat programs;; *) cat cards;; esac";
+        for (file, text) in [("command", script), ("cards", cards), ("programs", programs)] {
+            fs::write(root.join(file), text).unwrap();
+        }
+        let command = vec!["sh".to_string(), root.join("command").to_string_lossy().into_owned()];
+        let nvidia = Nvidia { command, ..Nvidia::new(&root) };
+        assert_eq!(nvidia.cards.len(), 2);
+        (root, nvidia)
+    }
+    fn asked(root: &Path) -> usize {
+        fs::read_to_string(root.join("asked")).map_or(0, |asked| asked.lines().count())
+    }
+    /// As if the last question had been long ago.
+    fn later(nvidia: &mut Nvidia) -> Vec<Load> {
+        nvidia.asked = Instant::now().checked_sub(LET_SLEEP);
+        nvidia.look()
+    }
+
+    #[test]
+    fn an_nvidia_card_says_how_busy_it_is_and_with_whom() {
+        let (root, mut nvidia) = two_cards("busy", "47, 1024, 6141\n[N/A], 2, 8192\n", PROGRAMS);
+        let loads = nvidia.look();
+        assert_eq!(loads.len(), 2);
+        assert_eq!((loads[0].percent, loads[0].memory), (Some(47.0), Some((1024 * MB, 6141 * MB))));
+        assert_eq!(loads[0].percents, HashMap::from([(4066, 0.0), (7000, 41.0)]));
+        assert_eq!(loads[0].memories, HashMap::from([(4066, 4 * MB), (7000, 980 * MB)]));
+        assert_eq!((loads[1].percent, loads[1].memory), (None, Some((2 * MB, 8192 * MB))), "it does not say the use");
+        assert_eq!((nvidia.look(), asked(&root)), (loads, 2), "the same for the next 10 s");
+        fs::write(root.join("cards"), "0, 1020, 6141\n0, 2, 8192\n").unwrap();
+        let loads = later(&mut nvidia);
+        assert_eq!((loads[0].percent, loads[0].percents.len()), (Some(0.0), 0));
+        assert_eq!((loads[0].memories[&7000], asked(&root)), (980 * MB, 3), "who has the memory is still the same");
+        fs::write(root.join("cards"), "0, 956, 6141\n0, 2, 8192\n").unwrap();
+        later(&mut nvidia);
+        assert_eq!(asked(&root), 5, "somebody gave some of it back");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_nvidia_card_that_sleeps_is_left_alone() {
+        let (root, mut nvidia) = two_cards("asleep", "47, 1024, 6141\n0, 2, 8192\n", PROGRAMS);
+        let sleep = |state: &str| {
+            for card in ["0000:01:00.0", "0000:02:00.0"] {
+                fs::write(root.join(card).join("power/runtime_status"), state).unwrap();
+            }
+        };
+        sleep("suspended\n");
+        let idle = |memory| Load { percent: Some(0.0), memory, ..Load::default() };
+        assert_eq!((later(&mut nvidia), asked(&root)), (vec![idle(None)], 0));
+        sleep("active\n");
+        assert_eq!((later(&mut nvidia)[0].percent, asked(&root)), (Some(47.0), 2));
+        sleep("suspended\n");
+        let loads = later(&mut nvidia);
+        assert_eq!((loads, asked(&root)), (vec![idle(Some((0, 6141 * MB))), idle(Some((0, 8192 * MB)))], 2));
+        fs::write(root.join("cards"), "0, 1024, 6141\n0, 2, 8192\n").unwrap();
+        fs::write(root.join("0000:02:00.0/power/runtime_status"), "active\n").unwrap();
+        assert_eq!(later(&mut nvidia)[0].memories[&7000], 980 * MB, "somebody new may have the same amount");
+        assert_eq!(asked(&root), 4, "one of them is awake");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_command_that_does_not_work_is_not_tried_again() {
+        for (test, cards) in [("nothing", ""), ("message", "No devices were found\n")] {
+            let (root, mut nvidia) = two_cards(test, cards, PROGRAMS);
+            assert_eq!((nvidia.look(), later(&mut nvidia), asked(&root)), (vec![], vec![], 1), "{test}");
+            fs::remove_dir_all(root).unwrap();
+        }
+        let (root, mut nvidia) = two_cards("fails", "47, 1024, 6141\n", PROGRAMS);
+        fs::remove_file(root.join("cards")).unwrap();
+        assert_eq!((nvidia.look(), later(&mut nvidia), asked(&root)), (vec![], vec![], 1));
+        fs::remove_dir_all(root).unwrap();
+        // The other question, which some cards do not support, is given up alone.
+        let (root, mut nvidia) = two_cards("no-programs", "47, 1024, 6141\n", "");
+        fs::remove_file(root.join("programs")).unwrap();
+        assert_eq!((nvidia.look()[0].percent, asked(&root)), (Some(47.0), 2));
+        assert_eq!((later(&mut nvidia)[0].percent, asked(&root)), (Some(47.0), 3));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn without_a_card_by_nvidia_nothing_is_asked() {
+        let mut nvidia = Nvidia::new(Path::new("/there/is/none"));
+        nvidia.command = vec!["false".into()];
+        assert_eq!((nvidia.look(), nvidia.asked), (vec![], None));
     }
 
     #[test]
