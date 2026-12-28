@@ -5,7 +5,7 @@ A system monitor for Linux that says what your programs are, in plain language.
 Other monitors list hundreds of processes called `node`, `python3` or `chrome`. telltop groups them into the programs you
 know, says what each one does, how much it weighs and what you lose by closing it.
 
-![telltop: graphs of CPU, memory and disk on top, and below them a list of programs, each with a plain explanation, its memory, its CPU and its weight in words](docs/list.png)
+![telltop: graphs of CPU, memory and disk on top. Below them, a list of programs with a plain explanation, memory, CPU and weight in words, and beside it the detail of the selected one: what you lose by closing it, what is inside and its processes](docs/list.png)
 
 ## Install
 
@@ -41,7 +41,8 @@ The first start asks for your language and which AI to use, if any.
 - **Three languages.** English, português and español, for the screen and for the explanations.
 - **Light.** 7 MB of memory and 0.6% of one CPU thread, with 570 processes and a refresh every 2 seconds.
 
-Press `Enter` on a program to see what is inside:
+From 150 columns on, the detail of the selected program stays beside the list, as above. On a smaller terminal, or to pick
+one of its processes, press `Enter`:
 
 ![The detail of VS Code: what it is, what is lost by closing it, its parts with their memory, and its processes](docs/detail.png)
 

@@ -9,32 +9,32 @@ use ratatui::style::{Color, Modifier};
 use ratatui::{Terminal, backend::TestBackend};
 
 const APPS: [(&str, u64, f64, &str); 27] = [
-    ("desktop:VS Code", 3686, 6.2, "Code editor for writing and running software"),
+    ("desktop:VS Code", 3686, 6.2, "Code editor for writing software"),
     ("desktop:Google Chrome", 2560, 3.4, "Web browser for sites and web apps"),
-    ("program:Claude Code", 1140, 14.1, "AI assistant that writes and edits code"),
-    ("service:PostgreSQL 18", 640, 1.3, "Database that stores data for other programs"),
+    ("program:Claude Code", 1140, 14.1, "AI assistant that writes code"),
+    ("service:PostgreSQL 18", 640, 1.3, "Database used by other programs"),
     ("desktop:Slack", 512, 0.8, "Team chat with channels and calls"),
-    ("desktop:Spotify", 431, 1.9, "Music player that streams over the internet"),
-    ("service:GNOME Shell", 282, 1.3, "Desktop: windows, top bar and menus"),
-    ("container:photos-cache", 210, 0.2, "Redis cache that keeps recent data close at hand"),
-    ("kernel:Linux kernel", 188, 0.9, "The core of the system. It cannot be closed."),
-    ("desktop:Files", 164, 0.1, "File manager to open, copy and organize folders"),
-    ("program:node", 152, 2.2, "Development server of a web project"),
-    ("service:Tracker", 121, 0.0, "Indexes your files so that search is fast"),
-    ("service:Docker", 96, 0.4, "Runs programs in isolated containers"),
+    ("desktop:Spotify", 431, 1.9, "Music player that streams songs"),
+    ("service:GNOME Shell", 282, 1.3, "Desktop: windows, bar and menus"),
+    ("container:photos-cache", 210, 0.2, "Redis cache with recent data"),
+    ("kernel:Linux kernel", 188, 0.9, "The core of the system"),
+    ("desktop:Files", 164, 0.1, "File manager for your folders"),
+    ("program:node", 152, 2.2, "Development server of a site"),
+    ("service:Tracker", 121, 0.0, "Indexes your files for search"),
+    ("service:Docker", 96, 0.4, "Runs programs in containers"),
     ("desktop:Terminal", 88, 0.7, "Window for typing commands"),
-    ("service:Software updates", 74, 0.0, "Looks for new versions of installed programs"),
-    ("service:Portal", 58, 0.0, "Lets sandboxed apps ask to open your files"),
+    ("service:Software updates", 74, 0.0, "Looks for new versions"),
+    ("service:Portal", 58, 0.0, "Lets sandboxed apps open files"),
     ("service:NetworkManager", 47, 0.1, "Connects to Wi-Fi, cable and VPN"),
-    ("service:PipeWire", 41, 0.6, "Sound system: mixes and routes audio"),
-    ("service:journald", 36, 0.0, "Keeps the log messages of the system"),
-    ("service:Tailscale", 33, 0.1, "Private network between your devices"),
-    ("service:Bluetooth", 22, 0.0, "Pairs headphones, mice and keyboards"),
+    ("service:PipeWire", 41, 0.6, "Sound system: mixes audio"),
+    ("service:journald", 36, 0.0, "Keeps the log of the system"),
+    ("service:Tailscale", 33, 0.1, "Private network of your devices"),
+    ("service:Bluetooth", 22, 0.0, "Pairs headphones and keyboards"),
     ("service:nginx", 18, 0.0, "Web server that delivers sites"),
     ("service:CUPS", 12, 0.0, "Printing service"),
     ("service:Power profiles", 9, 0.0, "Balances speed and battery life"),
-    ("service:Clock sync", 7, 0.0, "Keeps the clock right over the internet"),
-    ("service:Firmware updates", 6, 0.0, "Updates the software inside your hardware"),
+    ("service:Clock sync", 7, 0.0, "Keeps the clock right"),
+    ("service:Firmware updates", 6, 0.0, "Updates the hardware's software"),
     ("service:cron", 3, 0.0, "Runs scheduled tasks"),
 ];
 
@@ -144,7 +144,7 @@ fn invented() -> Ui {
     ui.labels.get_mut("desktop:VS Code").unwrap().on_close =
         "Unsaved files, terminals and running tasks inside the editor are lost.".into();
     for (key, name, what) in [
-        ("extension:pylance", "Pylance", "Python support: suggestions, types and errors as you write."),
+        ("extension:pylance", "Pylance", "Python support: types and errors as you write."),
         ("extension:tailwind", "Tailwind CSS", "Suggests style names while you edit pages."),
     ] {
         let label = Label { name: name.into(), what: what.into(), ..Default::default() };
@@ -211,7 +211,7 @@ fn pictures() {
     let options = |theme: &str, row: usize| {
         View::Options(Choosing { row, before: Box::new(Config { theme: theme.into(), ..english() }) })
     };
-    one("list", View::List, "telltop", 124, 40);
+    one("list", View::List, "telltop", 160, 40);
     one("detail", View::Detail, "telltop", 110, 40);
     one("menu", View::Menu(0), "telltop", 110, 32);
     one("options", options("tokyo-night", menu::THEME), "tokyo-night", 110, 32);
