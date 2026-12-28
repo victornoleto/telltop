@@ -18,8 +18,10 @@ pub struct Proc {
     pub cgroup: String,
     /// Share of the whole machine, 0 to 100.
     pub cpu: f64,
-    /// Bytes.
+    /// Bytes, in RAM and in swap.
     pub mem: u64,
+    /// The part of `mem` that is in swap.
+    pub swap: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +42,10 @@ pub struct App {
     /// Processes whose parent is outside the app.
     pub roots: Vec<i32>,
     pub cpu: f64,
+    /// Bytes, in RAM and in swap.
     pub mem: u64,
+    /// The part of `mem` that is in swap.
+    pub swap: u64,
     /// Heaviest first.
     pub parts: Vec<Part>,
 }
@@ -75,14 +80,19 @@ impl App {
             Weight::Low
         }
     }
+
+    /// 0 to 100.
+    pub fn swap_share(&self) -> f64 {
+        100.0 * self.swap as f64 / self.mem.max(1) as f64
+    }
 }
 
 const SHELLS: [&str; 6] = ["bash", "zsh", "fish", "sh", "dash", "ksh"];
 const DISPLAY_SERVERS: [&str; 2] = ["Xorg", "Xwayland"];
 
-/// `cgroup_mem` holds bytes for cgroups that belong to one service or container as a whole. It replaces the sum over
-/// processes there, which is wrong when the processes belong to another user and share memory.
-pub fn group(procs: &[Proc], cgroup_mem: &HashMap<String, u64>) -> Vec<App> {
+/// `cgroup_mem` holds bytes in RAM and in swap for cgroups that belong to one service or container as a whole. It
+/// replaces the sum over processes there, which is wrong when the processes belong to another user and share memory.
+pub fn group(procs: &[Proc], cgroup_mem: &HashMap<String, (u64, u64)>) -> Vec<App> {
     let by_pid: HashMap<i32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
     let desktop = desktop_ids(procs, &by_pid);
 
@@ -120,11 +130,13 @@ pub fn group(procs: &[Proc], cgroup_mem: &HashMap<String, u64>) -> Vec<App> {
                 members.iter().copied().filter(|p| id_of.get(&p.ppid).is_none_or(|parent| parent != id)).collect();
             // A parent loop has no outside parent, so fall back to the first process.
             let roots = if roots.is_empty() { vec![members[0]] } else { roots };
+            let (mem, swap) = memory(&members, cgroup_mem);
             App {
                 id: id.to_string(),
                 kind: kind_of(id),
                 cpu: members.iter().map(|p| p.cpu).sum(),
-                mem: memory(&members, cgroup_mem),
+                mem,
+                swap,
                 parts: parts(&members, &roots),
                 pids: sorted(members.iter().map(|p| p.pid)),
                 roots: sorted(roots.iter().map(|p| p.pid)),
@@ -151,12 +163,18 @@ fn kind_of(id: &str) -> Kind {
     }
 }
 
-fn memory(members: &[&Proc], cgroup_mem: &HashMap<String, u64>) -> u64 {
-    let mut by_cgroup: HashMap<&str, u64> = HashMap::new();
+/// Bytes in RAM and swap together, and in swap alone.
+fn memory(members: &[&Proc], cgroup_mem: &HashMap<String, (u64, u64)>) -> (u64, u64) {
+    let mut by_cgroup: HashMap<&str, (u64, u64)> = HashMap::new();
     for p in members {
-        *by_cgroup.entry(&p.cgroup).or_default() += p.mem;
+        let sum = by_cgroup.entry(&p.cgroup).or_default();
+        *sum = (sum.0 + p.mem, sum.1 + p.swap);
     }
-    by_cgroup.into_iter().map(|(cgroup, sum)| cgroup_mem.get(cgroup).copied().unwrap_or(sum)).sum()
+    let whole = |cgroup: &str| cgroup_mem.get(cgroup).map(|(ram, swap)| (ram + swap, *swap));
+    by_cgroup
+        .into_iter()
+        .map(|(cgroup, sum)| whole(cgroup).unwrap_or(sum))
+        .fold((0, 0), |all, one| (all.0 + one.0, all.1 + one.1))
 }
 
 /// The app a process starts, or `None` when it belongs to whatever its parent belongs to.
@@ -700,6 +718,7 @@ mod tests {
             roots: vec![],
             cpu,
             mem,
+            swap: 0,
             parts: vec![],
         };
         for (mem, cpu, want) in [
@@ -720,9 +739,20 @@ mod tests {
         let unit = "/system.slice/system-postgresql.slice/postgresql@18-main.service";
         procs.push(p(700, 1, "postgres", &["postgres"], unit));
         procs.push(p(701, 700, "postgres", &["postgres: checkpointer"], unit));
-        let apps = group(&procs, &HashMap::from([(unit.to_string(), 84 * MB)]));
+        let apps = group(&procs, &HashMap::from([(unit.to_string(), (60 * MB, 24 * MB))]));
         assert_eq!(app_of(&apps, 700).id, "service:postgresql@18-main");
-        assert_eq!(app_of(&apps, 700).mem, 84 * MB);
+        assert_eq!((app_of(&apps, 700).mem, app_of(&apps, 700).swap), (84 * MB, 24 * MB));
+    }
+
+    #[test]
+    fn a_program_knows_how_much_of_its_memory_is_in_swap() {
+        let scope = format!("{APP}run-1.scope");
+        let swapped = |pid, mb, swap| Proc { swap: swap * MB, ..mem(p(pid, 900, "tool", &["tool"], &scope), mb) };
+        let apps = run(vec![swapped(700, 100, 60), swapped(701, 60, 20)]);
+        let tool = app_of(&apps, 700);
+        assert_eq!((tool.mem, tool.swap), (160 * MB, 80 * MB), "the total already has the swap in it");
+        assert_eq!(tool.swap_share(), 50.0);
+        assert_eq!(app_of(&apps, 1).swap_share(), 0.0);
     }
 
     #[test]

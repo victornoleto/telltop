@@ -357,12 +357,12 @@ fn app_row(app: &App, ui: &Ui, columns: &Columns, theme: &Theme) -> Line<'static
     let gap = " ".repeat(GAP);
 
     let what = if label.what.is_empty() { kind_text(app, ui.text) } else { label.what };
-    let heavy = main_part(app, ui).filter(|_| columns.what >= 40).unwrap_or_default();
-    let heavy_width = if heavy.is_empty() { 0 } else { Span::raw(&heavy).width() + GAP };
-    let what = fit(&what, columns.what - heavy_width.min(columns.what));
+    let remark = remark(app, ui).filter(|_| columns.what >= 40).unwrap_or_default();
+    let remark_width = if remark.is_empty() { 0 } else { Span::raw(&remark).width() + GAP };
+    let what = fit(&what, columns.what - remark_width.min(columns.what));
     let pad = |text: &str, width: usize| " ".repeat(width.saturating_sub(Span::raw(text).width()));
     let name = fit(&label.name, columns.name);
-    let (name_pad, what_pad) = (pad(&name, columns.name), pad(&what, columns.what - heavy_width.min(columns.what)));
+    let (name_pad, what_pad) = (pad(&name, columns.name), pad(&what, columns.what - remark_width.min(columns.what)));
 
     let mut spans = vec![
         Span::raw(if selected { "▸ " } else { "  " }),
@@ -370,12 +370,10 @@ fn app_row(app: &App, ui: &Ui, columns: &Columns, theme: &Theme) -> Line<'static
         Span::raw(name_pad + &gap),
         Span::raw(what),
     ];
-    if heavy.is_empty() {
-        spans.push(Span::raw(what_pad));
-    } else {
-        spans.push(Span::styled(format!("{gap}{heavy}"), theme.dim()));
-        spans.push(Span::raw(what_pad));
+    if !remark.is_empty() {
+        spans.push(Span::styled(format!("{gap}{remark}"), theme.dim()));
     }
+    spans.push(Span::raw(what_pad));
     spans.push(Span::raw(format!("{gap}{:>MEM$}{gap}", size(app.mem))));
     if let Some(history) = ui.history.apps.get(&app.id).filter(|_| columns.spark > 0) {
         // Full where the weight becomes high.
@@ -411,6 +409,15 @@ fn kind_text(app: &App, text: &Text) -> String {
         Kind::Program => text.kind_program,
     };
     format!("{kind}, {}", processes(app.pids.len(), text))
+}
+
+/// What explains the memory of a program in a few words. Swap comes first, because it is not memory in use.
+fn remark(app: &App, ui: &Ui) -> Option<String> {
+    let share = app.swap_share();
+    if share >= 40.0 && app.swap >= 50 << 20 {
+        return Some(fill(ui.text.in_swap, &[&format!("{share:.0}")]));
+    }
+    main_part(app, ui)
 }
 
 /// `52% vscode-pylance` when one part explains most of the memory.
@@ -497,6 +504,9 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
         Span::raw("  "),
         Span::raw(fill(t.totals, &[&size(app.mem), &format!("{:.1}", app.cpu), &processes(app.pids.len(), t)])),
     ]));
+    if app.swap_share() >= 10.0 {
+        lines.extend(wrap(&fill(t.swap_note, &[&size(app.swap)]), width).into_iter().map(Line::from));
+    }
 
     let numbers = |mem: u64, cpu: f64| format!("{:>MEM$}  {:>CPU$}", size(mem), format!("{cpu:.1}%"));
     let numbers_width = MEM + 2 + CPU;

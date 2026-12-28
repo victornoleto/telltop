@@ -23,8 +23,8 @@ const CPU_SMOOTHING_SECS: f64 = 5.0;
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
     pub procs: Vec<Proc>,
-    /// Bytes for cgroups that are one service or container as a whole.
-    pub cgroup_mem: HashMap<String, u64>,
+    /// Bytes in RAM and in swap, for cgroups that are one service or container as a whole.
+    pub cgroup_mem: HashMap<String, (u64, u64)>,
     /// 0 to 100.
     pub cpu: f64,
     pub cores: Vec<f64>,
@@ -64,7 +64,8 @@ struct Known {
 /// Memory of a process, as last measured.
 #[derive(Debug, Clone, Copy, Default)]
 struct Measured {
-    bytes: u64,
+    ram: u64,
+    swap: u64,
     /// Resident pages at that moment.
     rss: u64,
     /// Sample in which it was taken, 0 for never.
@@ -76,7 +77,8 @@ impl Measured {
     /// read, keeps the measure current.
     fn now(&self, rss: u64) -> u64 {
         let page = procfs::page_size();
-        (self.bytes + rss.saturating_sub(self.rss) * page).saturating_sub(self.rss.saturating_sub(rss) * page)
+        let ram = (self.ram + rss.saturating_sub(self.rss) * page).saturating_sub(self.rss.saturating_sub(rss) * page);
+        ram + self.swap
     }
     /// Changed enough for the estimate to deserve a check.
     fn is_off(&self, rss: u64) -> bool {
@@ -86,7 +88,7 @@ impl Measured {
 
 pub struct Collector {
     known: HashMap<(i32, u64), Known>,
-    cgroup_mem: HashMap<String, u64>,
+    cgroup_mem: HashMap<String, (u64, u64)>,
     sample: u64,
     last: Option<Instant>,
     cores: Vec<(u64, u64)>,
@@ -189,9 +191,11 @@ impl Collector {
         queue.sort_unstable_by_key(|k| (k.memory.at != 0, !k.memory.is_off(k.rss), k.memory.at));
         for known in queue {
             if known.memory.at == 0 || start.elapsed() < MEMORY_BUDGET {
-                known.memory = Measured { bytes: read_memory(known.proc.pid), rss: known.rss, at: self.sample };
+                let (ram, swap) = read_memory(known.proc.pid);
+                known.memory = Measured { ram, swap, rss: known.rss, at: self.sample };
             }
             known.proc.mem = known.memory.now(known.rss);
+            known.proc.swap = known.memory.swap;
         }
     }
 
@@ -205,10 +209,13 @@ impl Collector {
         self.cgroup_mem.retain(|cgroup, _| owned.contains(cgroup.as_str()));
         for (i, cgroup) in owned.into_iter().enumerate() {
             let turn = (i as u64 + self.sample).is_multiple_of(CGROUP_ROTATION);
+            let read = |file: &str| fs::read_to_string(format!("/sys/fs/cgroup{cgroup}/{file}"));
             if (turn || !self.cgroup_mem.contains_key(cgroup))
-                && let Ok(stat) = fs::read_to_string(format!("/sys/fs/cgroup{cgroup}/memory.stat"))
+                && let Ok(stat) = read("memory.stat")
             {
-                self.cgroup_mem.insert(cgroup.to_string(), cgroup_memory(&stat));
+                // Absent when the system does not account for swap.
+                let swap = read("memory.swap.current").ok().and_then(|bytes| bytes.trim().parse().ok()).unwrap_or(0);
+                self.cgroup_mem.insert(cgroup.to_string(), (cgroup_memory(&stat), swap));
             }
         }
     }
@@ -302,17 +309,24 @@ fn read_cgroup(pid: i32) -> String {
     text.lines().find_map(|line| line.strip_prefix("0::")).unwrap_or("").to_string()
 }
 
-/// PSS splits shared memory fairly. The kernel only shows it for the user's own processes.
-fn read_memory(pid: i32) -> u64 {
-    // Read by hand: the typed parser builds a map of every field for this one number.
-    if let Ok(rollup) = fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))
-        && let Some(pss) = rollup.lines().find_map(|l| l.strip_prefix("Pss:"))
-        && let Some(kb) = pss.split_whitespace().next().and_then(|n| n.parse::<u64>().ok())
-    {
-        return kb * 1024;
-    }
-    let status = procfs::process::Process::new(pid).and_then(|p| p.status());
-    status.map_or(0, |s| (s.rssanon.unwrap_or(0) + s.rssshmem.unwrap_or(0)) * 1024)
+/// Bytes in RAM and in swap. The kernel only shows PSS for the user's own processes.
+fn read_memory(pid: i32) -> (u64, u64) {
+    let rollup = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap_or_default();
+    rollup_memory(&rollup).unwrap_or_else(|| {
+        let kb = |field: Option<u64>| field.unwrap_or(0) * 1024;
+        let status = procfs::process::Process::new(pid).and_then(|p| p.status());
+        status.map_or((0, 0), |s| (kb(s.rssanon) + kb(s.rssshmem), kb(s.vmswap)))
+    })
+}
+
+/// PSS splits shared memory fairly, in RAM and in swap. Read by hand, because the typed parser builds a map of every
+/// field for these two numbers.
+fn rollup_memory(rollup: &str) -> Option<(u64, u64)> {
+    let bytes = |name: &str| {
+        let kb = rollup.lines().find_map(|line| line.strip_prefix(name))?.split_whitespace().next()?;
+        kb.parse::<u64>().ok().map(|kb| kb * 1024)
+    };
+    Some((bytes("Pss:")?, bytes("SwapPss:").unwrap_or(0)))
 }
 
 fn cgroup_memory(stat: &str) -> u64 {
@@ -433,12 +447,21 @@ mod tests {
     #[test]
     fn memory_follows_resident_size_between_measurements() {
         let page = procfs::page_size();
-        let m = Measured { bytes: 100 * page, rss: 400, at: 1 };
-        assert_eq!(m.now(400), 100 * page);
-        assert_eq!(m.now(450), 150 * page, "what a process adds is almost always its own");
-        assert_eq!(m.now(350), 50 * page);
-        assert_eq!(m.now(10), 0);
+        let m = Measured { ram: 100 * page, swap: 30 * page, rss: 400, at: 1 };
+        assert_eq!(m.now(400), 130 * page);
+        assert_eq!(m.now(450), 180 * page, "what a process adds is almost always its own");
+        assert_eq!(m.now(350), 80 * page);
+        assert_eq!(m.now(10), 30 * page, "what is in swap does not go away with the rest");
         assert!(m.is_off(450) && !m.is_off(401));
+    }
+
+    #[test]
+    fn swap_is_read_next_to_the_memory_in_use() {
+        let rollup = "55e0-7ffe ---p 00000000 00:00 0   [rollup]\nRss:     900 kB\nPss:     100 kB\nPss_Anon:  70 kB\n\
+            Swap:     90 kB\nSwapPss:  40 kB\n";
+        assert_eq!(rollup_memory(rollup), Some((100 << 10, 40 << 10)));
+        assert_eq!(rollup_memory("Pss:     100 kB\n"), Some((100 << 10, 0)), "a kernel built without swap");
+        assert_eq!(rollup_memory("Rss:     900 kB\n"), None);
     }
 
     #[test]

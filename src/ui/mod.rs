@@ -671,7 +671,7 @@ pub mod tests {
     }
     pub fn app(id: &str, mem_mb: u64, cpu: f64) -> App {
         let kind = if id.starts_with("desktop:") { Kind::Desktop } else { Kind::Program };
-        App { id: id.into(), kind, pids: vec![1], roots: vec![1], cpu, mem: mem_mb << 20, parts: vec![] }
+        App { id: id.into(), kind, pids: vec![1], roots: vec![1], cpu, mem: mem_mb << 20, swap: 0, parts: vec![] }
     }
     pub fn reading(apps: Vec<App>) -> Arc<Reading> {
         let snapshot = Snapshot {
@@ -820,6 +820,34 @@ pub mod tests {
             assert!(row.contains(text), "{text:?} missing in {row}");
         }
         assert!(screen.lines().any(|l| l.contains("small") && l.contains("20 MB") && l.contains("low")));
+    }
+
+    #[test]
+    fn a_program_that_sits_in_swap_says_so() {
+        let editor = |swap_mb: u64| {
+            let parts = vec![
+                Part { key: "extension:a.pylance".into(), pids: vec![2], cpu: 0.0, mem: 3000 << 20 },
+                Part { key: "main".into(), pids: vec![1], cpu: 0.0, mem: 1000 << 20 },
+            ];
+            App { swap: swap_mb << 20, parts, ..app("desktop:editor", 4000, 0.0) }
+        };
+        let row = |ui: &mut Ui| screen(ui, 120, 30).lines().find(|l| l.contains("editor")).unwrap().to_string();
+        let (mut ui, now) = started(vec![editor(2520)]);
+        assert!(row(&mut ui).contains("63% in swap"), "it explains the number better than a part does");
+        press(&mut ui, KeyCode::Enter, now);
+        assert!(screen(&mut ui, 120, 30).contains("2.5 GB of it is in swap"));
+
+        ui.update(reading(vec![editor(1560)]), now);
+        assert!(screen(&mut ui, 120, 30).contains("1.5 GB of it is in swap"));
+        press(&mut ui, KeyCode::Esc, now);
+        assert!(row(&mut ui).contains("75% pylance"), "39% in swap does not explain the most");
+        ui.update(reading(vec![editor(360)]), now);
+        press(&mut ui, KeyCode::Enter, now);
+        assert!(!screen(&mut ui, 120, 30).contains("in swap"), "9% is not worth a sentence");
+
+        press(&mut ui, KeyCode::Esc, now);
+        ui.update(reading(vec![App { swap: 40 << 20, ..app("desktop:editor", 50, 0.0) }]), now);
+        assert!(!row(&mut ui).contains("in swap"), "40 MB do not explain anything about the machine");
     }
 
     #[test]

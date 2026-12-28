@@ -311,6 +311,7 @@ pub fn diagnose_prompt(
                 "name": redact(name, owner),
                 "memory_mb": mb(app.mem),
                 "memory_percent": percent(app.mem, s.mem_total),
+                "swap_mb": mb(app.swap),
                 "cpu_percent": tenth(app.cpu),
                 "processes": app.pids.len(),
                 "heaviest_part": heaviest.map(|part| json!({
@@ -336,6 +337,7 @@ pub fn diagnose_prompt(
         - suggestions: up to three, only when they would make a difference the user can feel. None is a good answer.\n\
         \x20 id: the program. action: close, restart or keep. why: one sentence, up to 140 characters, with the number behind it.\n\
         Waiting near 0 means that no program is held back: memory in use is not a problem by itself.\n\
+        memory_mb of a program includes swap_mb, the part that it has not used for a while and that sits on disk.\n\
         cpu_percent is a share of the whole machine.\n\n\
         {machine}"
     );
@@ -435,6 +437,7 @@ pub mod tests {
             p(50, 1, &["/usr/bin/tiny"], &format!("{SCOPE}run-2.scope"), 1),
         ];
         procs[0].comm = "systemd".into();
+        procs[2].swap = 700 * MB;
         let apps = group(&procs, &HashMap::new());
         let snapshot =
             Snapshot { procs, mem_total: 32 << 30, mem_used: 8 << 30, cores: vec![0.0; 8], ..Default::default() };
@@ -511,6 +514,7 @@ pub mod tests {
             assert!(!prompt.to_lowercase().contains(private), "{private:?} leaked in\n{prompt}");
         }
         assert!(prompt.contains("1100"), "memory in MB: {prompt}");
+        assert!(prompt.contains("\"swap_mb\":700"), "or it would look like memory in use: {prompt}");
 
         let tip = |id: &str, action: &str| json!({"id": id, "action": action, "why": "Pesa\u{7} muito."});
         let answer = json!({"summary": "Tudo bem.", "suggestions": [tip("77", "close"), tip("1", "close"), tip("0", "keep"), tip("2", "restart"), tip("3", "close")]});
