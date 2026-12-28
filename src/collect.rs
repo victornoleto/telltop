@@ -148,6 +148,7 @@ impl Collector {
     fn read_procs(&mut self, elapsed: Option<f64>, cores: usize) {
         let Ok(all) = fs::read_dir("/proc") else { return };
         let hz = procfs::ticks_per_second() as f64;
+        let uptime = procfs::Uptime::current().map_or(0.0, |up| up.uptime);
         for pid in all.flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok()) {
             // A process may exit between the listing and any read below: skip it, it is gone.
             let Some(stat) = read_stat(pid) else { continue };
@@ -185,6 +186,8 @@ impl Collector {
             proc.comm = stat.comm;
             proc.ppid = stat.ppid;
             proc.tty = stat.tty_nr;
+            // Below zero for one that started after `uptime` was read, and then this gives 0.
+            proc.age = (uptime - stat.starttime as f64 / hz) as u64;
             if let Some(elapsed) = elapsed {
                 let used = ticks.saturating_sub(known.ticks) as f64 / hz;
                 let now = 100.0 * used / (elapsed.max(0.001) * cores as f64);
@@ -458,6 +461,9 @@ mod tests {
         assert_eq!((seen.comm.as_str(), seen.ppid), ("sleep", std::process::id() as i32));
         assert_eq!(seen.args, ["sleep", "30"]);
         assert_eq!(seen.cwd.as_deref(), Some("/usr"));
+        let first = snapshot.procs.iter().find(|p| p.pid == 1).expect("the first process is always there");
+        assert!(seen.age < 5 && first.age > 5, "{} {}", seen.age, first.age);
+        assert!(snapshot.procs.iter().all(|p| p.age <= first.age), "nothing is older than the first process");
         assert!(seen.mem > 0 && seen.mem < 10 << 20, "a sleep uses little memory: {}", seen.mem);
 
         child.kill().unwrap();

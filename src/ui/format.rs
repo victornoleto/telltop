@@ -1,5 +1,7 @@
 //! Numbers as people read them.
 
+use crate::text::{Text, fill};
+
 pub fn size(bytes: u64) -> String {
     let mb = bytes as f64 / (1 << 20) as f64;
     // Switch at 1000 so that the text never grows past four digits.
@@ -15,6 +17,31 @@ pub fn size(bytes: u64) -> String {
 pub fn speed(bytes_per_second: f64) -> String {
     let mb = bytes_per_second / (1 << 20) as f64;
     if mb >= 100.0 { format!("{mb:.0} MB/s") } else { format!("{mb:.1} MB/s") }
+}
+
+/// `6h 12min`: at most two units, because nobody needs the seconds of a day.
+pub fn lasted(seconds: u64) -> String {
+    let two = |big: u64, unit: &str, small: u64, rest: &str| match small {
+        0 => format!("{big}{unit}"),
+        _ => format!("{big}{unit} {small}{rest}"),
+    };
+    let (minutes, hours, days) = (seconds / 60, seconds / 3600, seconds / 86_400);
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{minutes}min"),
+        3600..86_400 => two(hours, "h", minutes % 60, "min"),
+        _ => two(days, "d", hours % 24, "h"),
+    }
+}
+
+/// `80, 443 and 8080`, or the first two and how many more there are.
+pub fn listed(items: &[String], t: &Text) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second, _, _, ..] => fill(t.and_more, &[&format!("{first}, {second}"), &(items.len() - 2).to_string()]),
+        [most @ .., last] => fill(t.and, &[&most.join(", "), last]),
+    }
 }
 
 /// Removes what a hostile process name or AI answer could use to drive the terminal or reorder the text around it.
@@ -104,6 +131,34 @@ mod tests {
             assert_eq!(size(mb << 20), want);
         }
         assert_eq!(speed(1.25 * 1048576.0), "1.2 MB/s");
+    }
+
+    #[test]
+    fn a_time_has_two_units_at_most() {
+        for (seconds, want) in [
+            (0, "0s"),
+            (59, "59s"),
+            (60, "1min"),
+            (3599, "59min"),
+            (3600, "1h"),
+            (22_320, "6h 12min"),
+            (86_399, "23h 59min"),
+            (86_400, "1d"),
+            (273_600, "3d 4h"),
+        ] {
+            assert_eq!(lasted(seconds), want);
+        }
+    }
+
+    #[test]
+    fn a_long_list_says_how_many_it_leaves_out() {
+        let said = |n: usize, tag| listed(&["a", "b", "c", "d", "e"].map(String::from)[..n], Text::of(tag));
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5].map(|n| said(n, "en")),
+            ["", "a", "a and b", "a, b and c", "a, b and 2 more", "a, b and 3 more"]
+        );
+        assert_eq!((said(3, "pt"), said(5, "pt")), ("a, b e c".into(), "a, b e mais 3".into()));
+        assert_eq!((said(3, "es"), said(5, "es")), ("a, b y c".into(), "a, b y 3 más".into()));
     }
 
     #[test]

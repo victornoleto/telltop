@@ -247,7 +247,7 @@ mod tests {
     use super::*;
 
     fn app(id: &str, kind: Kind) -> App {
-        App { id: id.into(), kind, pids: vec![], roots: vec![], cpu: 0.0, mem: 0, swap: 0, parts: vec![] }
+        App { id: id.into(), kind, ..Default::default() }
     }
     fn names(files: &[(&str, &str)], language: &str) -> LocalNames {
         let mut desktop = HashMap::new();

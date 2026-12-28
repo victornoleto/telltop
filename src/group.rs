@@ -9,6 +9,8 @@ pub struct Proc {
     pub ppid: i32,
     /// Start time in clock ticks. Together with `pid` it identifies a process for good.
     pub start: u64,
+    /// Seconds since it started.
+    pub age: u64,
     pub uid: u32,
     /// Raw `tty_nr` from `/proc/<pid>/stat`, 0 when there is none.
     pub tty: i32,
@@ -26,16 +28,17 @@ pub struct Proc {
     pub swap: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Kind {
     Kernel,
     Container,
     Service,
     Desktop,
+    #[default]
     Program,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct App {
     /// Stable across restarts, such as `desktop:org.gnome.Nautilus` or `service:nginx`.
     pub id: String,
@@ -43,6 +46,10 @@ pub struct App {
     pub pids: Vec<i32>,
     /// Processes whose parent is outside the app.
     pub roots: Vec<i32>,
+    /// The ids of the apps in which the user typed this one, the one with the most sessions first.
+    pub openers: Vec<String>,
+    /// Seconds since the oldest process started.
+    pub age: u64,
     pub cpu: f64,
     /// Bytes, in RAM and in swap.
     pub mem: u64,
@@ -154,11 +161,28 @@ pub fn group(procs: &[Proc], cgroup_mem: &HashMap<String, (u64, u64)>) -> Vec<Ap
                 parts: parts(kind_of(id), &members, &roots),
                 pids: sorted(members.iter().map(|p| p.pid)),
                 roots: sorted(roots.iter().map(|p| p.pid)),
+                openers: if kind_of(id) == Kind::Program { openers(&roots, &by_pid, &id_of) } else { Vec::new() },
+                age: members.iter().map(|p| p.age).max().unwrap_or(0),
             }
         })
         .collect();
     apps.sort_by(|a, b| b.mem.cmp(&a.mem).then_with(|| a.id.cmp(&b.id)));
     apps
+}
+
+/// Only for what the user typed in a terminal. A menu entry is always opened by the desktop, a service by systemd and a
+/// container by its engine, which says nothing.
+fn openers(roots: &[&Proc], by_pid: &HashMap<i32, &Proc>, id_of: &HashMap<i32, String>) -> Vec<String> {
+    let mut sessions: HashMap<&str, usize> = HashMap::new();
+    for root in roots {
+        let Some(parent) = by_pid.get(&root.ppid).filter(|parent| parent.comm != "systemd") else { continue };
+        if starts_in_terminal(root, Some(parent)) {
+            *sessions.entry(&id_of[&parent.pid]).or_default() += 1;
+        }
+    }
+    let mut openers: Vec<(&str, usize)> = sessions.into_iter().collect();
+    openers.sort_unstable_by_key(|(id, count)| (std::cmp::Reverse(*count), *id));
+    openers.into_iter().map(|(id, _)| id.to_string()).collect()
 }
 
 fn sorted(pids: impl Iterator<Item = i32>) -> Vec<i32> {
@@ -644,6 +668,57 @@ mod tests {
     }
 
     #[test]
+    fn what_the_user_types_was_opened_by_the_app_with_the_terminal() {
+        let editor = format!("{APP}app-com.example.Editor-100.scope");
+        let terminal = format!("{APP}app-org.example.Terminal-110.scope");
+        let session = |pid, shell, scope: &str, tty_nr| {
+            // The shell, with a program that got a scope of its own.
+            let own = format!("{APP}run-{pid}.scope");
+            [
+                tty(p(shell, if scope == editor { 100 } else { 110 }, "bash", &["bash"], scope), tty_nr),
+                tty(p(pid, shell, "claude", &["claude"], &own), tty_nr),
+            ]
+        };
+        let mut procs = vec![
+            p(100, 1000, "code", &["/usr/share/code/code"], &editor),
+            p(110, 1000, "terminal", &["/usr/bin/terminal"], &terminal),
+        ];
+        procs.extend(session(120, 115, &terminal, PTS1));
+        assert_eq!(app_of(&run(procs.clone()), 120).openers, ["desktop:org.example.Terminal"]);
+        procs.extend(session(121, 116, &editor, PTS2));
+        procs.extend(session(122, 117, &editor, PTS2 + 1));
+        let apps = run(procs);
+        let openers = ["desktop:com.example.Editor", "desktop:org.example.Terminal"];
+        assert_eq!(app_of(&apps, 120).openers, openers, "the one with the most sessions first");
+        assert!(app_of(&apps, 100).openers.is_empty(), "everything on the menu is opened by the same shell");
+    }
+
+    #[test]
+    fn what_nobody_typed_has_no_opener() {
+        let id = "4d9a82ddc130ef977e86bd99dfb7e3e0ea6e1f01f053db6a1ed6346430aa3837";
+        let session = "/user.slice/user-1000.slice/session-3.scope";
+        let apps = run(vec![
+            p(400, 1, "containerd-shim", &["/usr/bin/containerd-shim-runc-v2"], "/system.slice/containerd.service"),
+            // `docker run -it`: the terminal is inside the container.
+            tty(p(401, 400, "app", &["app"], &format!("/system.slice/docker-{id}.scope")), PTS1),
+            p(500, 1, "gdm3", &["/usr/sbin/gdm3"], "/system.slice/gdm.service"),
+            tty(p(502, 500, "Xorg", &["/usr/lib/xorg/Xorg", "vt2"], session), 4 << 8 | 2),
+            // `systemd-run --pty`
+            tty(p(600, 900, "tool", &["/usr/bin/tool"], &format!("{APP}run-9.scope")), PTS2),
+        ]);
+        for app in &apps {
+            assert!(app.openers.is_empty(), "{}: {:?}", app.id, app.openers);
+        }
+    }
+
+    #[test]
+    fn a_program_is_as_old_as_its_oldest_process() {
+        let scope = format!("{APP}run-1.scope");
+        let aged = |pid, age| Proc { age, ..p(pid, 900, "tool", &["tool"], &scope) };
+        assert_eq!(app_of(&run(vec![aged(700, 60), aged(701, 7200), aged(702, 5)]), 700).age, 7200);
+    }
+
+    #[test]
     fn a_dev_server_started_by_npm_stays_with_npm() {
         let scope = format!("{APP}vte-spawn-1.scope");
         let apps = run(vec![
@@ -814,16 +889,7 @@ mod tests {
 
     #[test]
     fn weight_follows_the_worse_of_memory_and_cpu() {
-        let app = |mem, cpu| App {
-            id: "x".into(),
-            kind: Kind::Program,
-            pids: vec![],
-            roots: vec![],
-            cpu,
-            mem,
-            swap: 0,
-            parts: vec![],
-        };
+        let app = |mem, cpu| App { cpu, mem, ..Default::default() };
         for (mem, cpu, want) in [
             (100, 15.0, Weight::High),
             (100, 0.0, Weight::High),

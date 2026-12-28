@@ -17,7 +17,7 @@ use crate::actions::{Me, Target, Verdict, verdict};
 use crate::ai::{Diagnosis, Suggestion};
 use crate::collect::Snapshot;
 use crate::config::Config;
-use crate::group::{App, Kind, Part, Proc};
+use crate::group::{App, Part, Proc};
 use crate::names::Label;
 use crate::text::{Text, fill};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -704,13 +704,12 @@ fn gather(light: &[&App]) -> App {
     pids.sort_unstable();
     App {
         id: LIGHT.into(),
-        kind: Kind::Program,
         pids,
-        roots: Vec::new(),
         cpu: light.iter().map(|app| app.cpu).sum(),
         mem: light.iter().map(|app| app.mem).sum(),
         swap: light.iter().map(|app| app.swap).sum(),
         parts: light.iter().map(part).collect(),
+        ..Default::default()
     }
 }
 
@@ -723,6 +722,7 @@ pub mod tests {
     use super::*;
     use crate::ai::Advice;
     use crate::config::Provider;
+    use crate::group::Kind;
     use ratatui::style::Color;
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -735,7 +735,7 @@ pub mod tests {
     }
     pub fn app(id: &str, mem_mb: u64, cpu: f64) -> App {
         let kind = if id.starts_with("desktop:") { Kind::Desktop } else { Kind::Program };
-        App { id: id.into(), kind, pids: vec![1], roots: vec![1], cpu, mem: mem_mb << 20, swap: 0, parts: vec![] }
+        App { id: id.into(), kind, pids: vec![1], roots: vec![1], cpu, mem: mem_mb << 20, ..Default::default() }
     }
     pub fn reading(apps: Vec<App>) -> Arc<Reading> {
         let snapshot = Snapshot {
@@ -1051,6 +1051,40 @@ pub mod tests {
         press(&mut ui, KeyCode::Esc, now);
         ui.update(reading(vec![App { swap: 40 << 20, ..app("desktop:editor", 50, 0.0) }]), now);
         assert!(!row(&mut ui).contains("in swap"), "40 MB do not explain anything about the machine");
+    }
+
+    #[test]
+    fn the_detail_says_since_when_a_program_runs_and_who_opened_it() {
+        let opened = |by: &[&str]| {
+            let openers = by.iter().map(|id| id.to_string()).collect();
+            let agent = App { age: 22_320, openers, ..app("program:agent", 1000, 0.0) };
+            reading(
+                [vec![agent], ["editor", "terminal"].map(|id| app(&format!("desktop:{id}"), 100, 0.0)).into()].concat(),
+            )
+        };
+        let (mut ui, now) = started(vec![app("program:agent", 1000, 0.0)]);
+        press(&mut ui, KeyCode::Enter, now);
+        for (by, want) in [
+            (&["desktop:editor"][..], "Running for 6h 12min. Opened by editor."),
+            (&["desktop:editor", "desktop:terminal"], "Running for 6h 12min. Opened by editor and terminal."),
+        ] {
+            ui.update(opened(by), now);
+            let text = screen(&mut ui, 60, 40);
+            assert!(text.contains(want), "{text}");
+        }
+        ui.update(opened(&[]), now);
+        let text = screen(&mut ui, 60, 40);
+        assert!(text.contains("Running for 6h 12min.") && !text.contains("Opened"), "{text}");
+    }
+
+    #[test]
+    fn the_light_programs_have_no_start_in_common() {
+        let old = |id: &str, mb| App { age: 7200, ..app(id, mb, 0.0) };
+        let (mut ui, now) = started(vec![old("program:a", 900), old("program:b", 5), old("program:c", 4)]);
+        assert!(screen(&mut ui, 160, 40).contains("Running for 2h."));
+        press(&mut ui, KeyCode::Down, now);
+        let text = screen(&mut ui, 160, 40);
+        assert!(text.contains("╭ 2 light apps ") && !text.contains("Running for"), "{text}");
     }
 
     #[test]

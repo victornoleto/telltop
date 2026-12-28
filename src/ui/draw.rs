@@ -1,6 +1,6 @@
 //! Draws the state in `mod.rs`. Layout rules are in DESIGN.md.
 
-use super::format::{clean, fit, graph, hanging, size, speed};
+use super::format::{clean, fit, graph, hanging, lasted, listed, size, speed};
 use super::headline::{State, headline};
 use super::{Answer, Closing, Diagnosing, LIGHT, Sort, Stage, Theme, Tone, Ui, View, menu, processes};
 use crate::actions::{Reason, Verdict};
@@ -507,6 +507,17 @@ fn detail(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme, focused: bo
     frame.render_widget(Paragraph::new(lines).scroll((ui.detail_scroll as u16, 0)), inner);
 }
 
+/// `Running for 6h 12min. Opened by Visual Studio Code.`
+fn origin(app: &App, ui: &Ui) -> String {
+    let mut text = fill(ui.text.running, &[&lasted(app.age)]);
+    let openers: Vec<String> = app.openers.iter().filter_map(|id| Some(ui.label(ui.app(id)?).name)).collect();
+    if !openers.is_empty() {
+        text += " ";
+        text += &fill(ui.text.opened_by, &[&listed(&openers, ui.text)]);
+    }
+    text
+}
+
 /// Also says which line holds the picked process.
 fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'static>>, Option<usize>) {
     let (label, t) = (ui.label(app), ui.text);
@@ -528,6 +539,10 @@ fn detail_lines(app: &App, ui: &Ui, width: usize, theme: &Theme) -> (Vec<Line<'s
     ]));
     if app.swap_share() >= 10.0 {
         lines.extend(wrap(&fill(t.swap_note, &[&size(app.swap)]), width).into_iter().map(Line::from));
+    }
+    // The light programs share a row, not a start.
+    if app.id != LIGHT {
+        lines.extend(wrap(&origin(app, ui), width).into_iter().map(Line::from));
     }
 
     let numbers = |mem: u64, cpu: f64| format!("{:>MEM$}  {:>CPU$}", size(mem), format!("{cpu:.1}%"));
