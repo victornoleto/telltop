@@ -522,6 +522,161 @@ const SESSION: Entry = Entry {
     pt: ("Mantém a sua sessão aberta", "A sua sessão termina, e os programas abertos fecham."),
     es: ("Mantiene tu sesión abierta", "Tu sesión termina y los programas abiertos se cierran."),
 };
+const BAR: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: (
+        "Bar with the clock and the menus",
+        "The bar disappears. If it does not come back by itself, it does when you log in again.",
+    ),
+    pt: ("Barra com o relógio e os menus", "A barra some. Se não voltar sozinha, volta quando você entrar de novo."),
+    es: (
+        "Barra con el reloj y los menús",
+        "La barra desaparece. Si no vuelve sola, vuelve cuando inicies sesión de nuevo.",
+    ),
+};
+const DOCK: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Bar with your favourite programs", "The bar disappears until you open it again."),
+    pt: ("Barra com os programas favoritos", "A barra some até você abrir de novo."),
+    es: ("Barra con tus programas favoritos", "La barra desaparece hasta que la abras de nuevo."),
+};
+const DESKTOP_ICONS: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Desktop icons and wallpaper", "The icons and the wallpaper disappear until you log in again."),
+    pt: ("Ícones e fundo da área de trabalho", "Os ícones e o papel de parede somem até você entrar de novo."),
+    es: ("Iconos y fondo del escritorio", "Los iconos y el fondo desaparecen hasta que inicies sesión de nuevo."),
+};
+const FILES_AND_DESKTOP: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("File manager and desktop icons", "Its windows close, and the icons and the wallpaper may disappear."),
+    pt: ("Arquivos e área de trabalho", "As janelas dele fecham, e os ícones e o papel de parede podem sumir."),
+    es: ("Archivos y escritorio", "Sus ventanas se cierran, y los iconos y el fondo pueden desaparecer."),
+};
+const WALLPAPER: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Shows the wallpaper", "The wallpaper disappears until you log in again."),
+    pt: ("Mostra o papel de parede", "O papel de parede some até você entrar de novo."),
+    es: ("Muestra el fondo de pantalla", "El fondo de pantalla desaparece hasta que inicies sesión de nuevo."),
+};
+const NOTIFICATIONS: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Shows the notifications", "Notifications do not appear until it is back."),
+    pt: ("Mostra as notificações", "As notificações não aparecem até ele voltar."),
+    es: ("Muestra las notificaciones", "Las notificaciones no aparecen hasta que vuelva."),
+};
+const LAUNCHER: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Opens programs from the keyboard", "Its window closes, and its shortcut may fail until you log in again."),
+    pt: ("Abre programas pelo teclado", "A janela dele fecha, e o atalho pode falhar até você entrar de novo."),
+    es: (
+        "Abre programas desde el teclado",
+        "Su ventana se cierra, y su atajo puede fallar hasta que inicies sesión de nuevo.",
+    ),
+};
+const IDLE: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Locks the screen when you are away", "The screen no longer locks or turns off by itself."),
+    pt: ("Bloqueia a tela quando você sai", "A tela deixa de bloquear e de apagar sozinha."),
+    es: ("Bloquea la pantalla si te vas", "La pantalla ya no se bloquea ni se apaga sola."),
+};
+const LOCK: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Locks the screen", "The screen stays locked, and only another terminal gets you out of it."),
+    pt: ("Bloqueia a tela", "A tela continua bloqueada, e só dá para sair dela por outro terminal."),
+    es: ("Bloquea la pantalla", "La pantalla sigue bloqueada, y solo se sale de ella desde otra terminal."),
+};
+const EFFECTS: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Shadows and transparency", "The effects disappear. The windows stay open."),
+    pt: ("Sombras e transparência", "Os efeitos somem. As janelas continuam abertas."),
+    es: ("Sombras y transparencia", "Los efectos desaparecen. Las ventanas siguen abiertas."),
+};
+const SHORTCUTS: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Keyboard shortcuts", "The shortcuts stop working until you log in again."),
+    pt: ("Atalhos do teclado", "Os atalhos param de funcionar até você entrar de novo."),
+    es: ("Atajos de teclado", "Los atajos dejan de funcionar hasta que inicies sesión de nuevo."),
+};
+const NIGHT_LIGHT: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Warmer screen colours at night", "The screen goes back to its normal colours."),
+    pt: ("Deixa a tela amarelada à noite", "A tela volta às cores normais."),
+    es: ("Pantalla más cálida de noche", "La pantalla vuelve a sus colores normales."),
+};
+const CLIPBOARD: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Remembers what you copied", "You can only paste the last thing you copied."),
+    pt: ("Guarda o que você copiou", "Só dá para colar a última coisa copiada."),
+    es: ("Recuerda lo que copiaste", "Solo puedes pegar lo último que copiaste."),
+};
+const ADMIN_PASSWORD: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Asks for the admin password", "Programs cannot ask for that password until you log in again."),
+    pt: ("Pede a senha de administrador", "Os programas não conseguem pedir essa senha até você entrar de novo."),
+    es: (
+        "Pide la clave de administrador",
+        "Los programas no pueden pedir esa clave hasta que inicies sesión de nuevo.",
+    ),
+};
+const DESKTOP_SETTINGS: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Theme, keyboard and other settings", "Some settings stop working until you log in again."),
+    pt: ("Tema, teclado e outros ajustes", "Parte dos ajustes deixa de valer até você entrar de novo."),
+    es: ("Tema, teclado y otros ajustes", "Parte de los ajustes deja de funcionar hasta que inicies sesión de nuevo."),
+};
+const CINNAMON_SETTINGS: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Part of the Cinnamon settings", "This part of the settings stops working until you log in again."),
+    pt: ("Parte dos ajustes do Cinnamon", "Essa parte dos ajustes para de funcionar até você entrar de novo."),
+    es: (
+        "Parte de los ajustes de Cinnamon",
+        "Esta parte de los ajustes deja de funcionar hasta que inicies sesión de nuevo.",
+    ),
+};
+const DESKTOP_POWER: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Sleep, brightness and battery", "The computer may not sleep by itself, and the battery warnings stop."),
+    pt: ("Suspensão, brilho e bateria", "O computador pode não suspender sozinho, e os avisos de bateria param."),
+    es: ("Suspensión, brillo y batería", "El equipo puede no suspenderse solo, y los avisos de batería se detienen."),
+};
+const DESKTOP_PART: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Part of the desktop", "This part of the desktop stops working until you log in again."),
+    pt: ("Parte da área de trabalho", "Essa parte da área de trabalho para de funcionar até você entrar de novo."),
+    es: ("Parte del escritorio", "Esta parte del escritorio deja de funcionar hasta que inicies sesión de nuevo."),
+};
+const SCREENSHOTS: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Takes screenshots", "Its icon and its shortcut stop working until you open it again."),
+    pt: ("Tira prints da tela", "O ícone e o atalho dele param de funcionar até você abrir de novo."),
+    es: ("Hace capturas de pantalla", "Su icono y su atajo dejan de funcionar hasta que lo abras de nuevo."),
+};
+const VOLUME_ICON: Entry = Entry {
+    ids: &[],
+    name: "",
+    en: ("Volume icon", "The icon disappears. The sound goes on."),
+    pt: ("Ícone do volume", "O ícone some. O som continua."),
+    es: ("Icono de volumen", "El icono desaparece. El sonido sigue."),
+};
 const TYPING: Entry = Entry {
     ids: &[],
     name: "",
@@ -681,6 +836,10 @@ static ENTRIES: &[Entry] = &[
     Entry { ids: &["dolphin"], name: "Dolphin", ..FILES },
     Entry { ids: &["nemo"], name: "Nemo", ..FILES },
     Entry { ids: &["thunar"], name: "Thunar", ..FILES },
+    Entry { ids: &["cosmic-files"], name: "COSMIC Files", ..FILES },
+    Entry { ids: &["caja"], name: "Caja", ..FILES_AND_DESKTOP },
+    Entry { ids: &["pcmanfm"], name: "PCManFM", ..FILES_AND_DESKTOP },
+    Entry { ids: &["pcmanfm-qt"], name: "PCManFM-Qt", ..FILES_AND_DESKTOP },
     Entry { ids: &["gnome-software", "org.gnome.software"], name: "GNOME Software", ..STORE },
     Entry { ids: &["snap-store"], name: "App Center", ..STORE },
     Entry { ids: &["plasma-discover", "org.kde.discover"], name: "Discover", ..STORE },
@@ -732,6 +891,18 @@ static ENTRIES: &[Entry] = &[
     Entry { ids: &["kitty"], name: "kitty", ..TERMINAL },
     Entry { ids: &["ghostty"], name: "Ghostty", ..TERMINAL },
     Entry { ids: &["wezterm", "wezterm-gui"], name: "WezTerm", ..TERMINAL },
+    Entry { ids: &["foot", "foot-server", "footclient"], name: "foot", ..TERMINAL },
+    Entry { ids: &["xterm", "uxterm"], name: "XTerm", ..TERMINAL },
+    Entry { ids: &["urxvt", "urxvtd"], name: "urxvt", ..TERMINAL },
+    Entry { ids: &["xfce4-terminal"], name: "Xfce Terminal", ..TERMINAL },
+    Entry { ids: &["lxterminal"], name: "LXTerminal", ..TERMINAL },
+    Entry { ids: &["qterminal"], name: "QTerminal", ..TERMINAL },
+    Entry { ids: &["mate-terminal"], name: "MATE Terminal", ..TERMINAL },
+    Entry { ids: &["cosmic-term"], name: "COSMIC Terminal", ..TERMINAL },
+    Entry { ids: &["tilix"], name: "Tilix", ..TERMINAL },
+    Entry { ids: &["guake"], name: "Guake", ..TERMINAL },
+    Entry { ids: &["tilda"], name: "Tilda", ..TERMINAL },
+    Entry { ids: &["yakuake"], name: "Yakuake", ..TERMINAL },
     Entry { ids: &["tmux"], name: "tmux", ..MULTIPLEXER },
     Entry { ids: &["program:screen"], name: "GNU Screen", ..MULTIPLEXER },
     Entry { ids: &["zellij"], name: "Zellij", ..MULTIPLEXER },
@@ -1198,16 +1369,179 @@ static ENTRIES: &[Entry] = &[
     Entry { ids: &["gdm"], name: "GDM", ..LOGIN_SCREEN },
     Entry { ids: &["sddm"], name: "SDDM", ..LOGIN_SCREEN },
     Entry { ids: &["lightdm"], name: "LightDM", ..LOGIN_SCREEN },
+    Entry { ids: &["lxdm", "lxdm-binary"], name: "LXDM", ..LOGIN_SCREEN },
+    Entry { ids: &["greetd"], name: "greetd", ..LOGIN_SCREEN },
+    Entry { ids: &["ly", "ly-dm"], name: "Ly", ..LOGIN_SCREEN },
     Entry { ids: &["org.gnome.shell", "gnome-shell"], name: "GNOME Shell", ..DESKTOP },
     Entry { ids: &["plasmashell", "plasma-plasmashell"], name: "KDE Plasma", ..DESKTOP },
     Entry { ids: &["cinnamon"], name: "Cinnamon", ..DESKTOP },
-    Entry { ids: &["xfce4-panel", "xfdesktop"], name: "Xfce", ..DESKTOP },
-    Entry { ids: &["cosmic-panel", "cosmic-comp"], name: "COSMIC", ..DESKTOP },
     Entry { ids: &["kwin_x11", "kwin_wayland", "plasma-kwin_x11", "plasma-kwin_wayland"], name: "KWin", ..WINDOWS },
     Entry { ids: &["hyprland"], name: "Hyprland", ..WINDOWS },
     Entry { ids: &["sway"], name: "Sway", ..WINDOWS },
     Entry { ids: &["niri"], name: "niri", ..WINDOWS },
     Entry { ids: &["i3"], name: "i3", ..WINDOWS },
+    Entry { ids: &["cosmic-comp"], name: "COSMIC", ..WINDOWS },
+    Entry { ids: &["labwc"], name: "labwc", ..WINDOWS },
+    Entry { ids: &["program:river"], name: "river", ..WINDOWS },
+    Entry { ids: &["wayfire"], name: "Wayfire", ..WINDOWS },
+    Entry { ids: &["weston"], name: "Weston", ..WINDOWS },
+    Entry { ids: &["xfwm4"], name: "Xfwm", ..WINDOWS },
+    Entry { ids: &["marco"], name: "Marco", ..WINDOWS },
+    Entry { ids: &["metacity"], name: "Metacity", ..WINDOWS },
+    Entry { ids: &["budgie-wm"], name: "Budgie WM", ..WINDOWS },
+    Entry { ids: &["enlightenment"], name: "Enlightenment", ..WINDOWS },
+    Entry { ids: &["openbox"], name: "Openbox", ..WINDOWS },
+    Entry { ids: &["fluxbox"], name: "Fluxbox", ..WINDOWS },
+    Entry { ids: &["icewm"], name: "IceWM", ..WINDOWS },
+    Entry { ids: &["jwm"], name: "JWM", ..WINDOWS },
+    Entry { ids: &["bspwm"], name: "bspwm", ..WINDOWS },
+    Entry { ids: &["program:awesome"], name: "awesome", ..WINDOWS },
+    Entry { ids: &["qtile"], name: "Qtile", ..WINDOWS },
+    Entry { ids: &["herbstluftwm"], name: "herbstluftwm", ..WINDOWS },
+    Entry { ids: &["dwm"], name: "dwm", ..WINDOWS },
+    Entry { ids: &["xmonad", "xmonad-x86_64-linux"], name: "xmonad", ..WINDOWS },
+    Entry { ids: &["xfce4-panel"], name: "Xfce Panel", ..BAR },
+    Entry { ids: &["lxqt-panel"], name: "LXQt Panel", ..BAR },
+    Entry { ids: &["lxpanel"], name: "LXPanel", ..BAR },
+    Entry { ids: &["mate-panel"], name: "MATE Panel", ..BAR },
+    Entry { ids: &["budgie-panel"], name: "Budgie Panel", ..BAR },
+    Entry { ids: &["cosmic-panel"], name: "COSMIC Panel", ..BAR },
+    Entry { ids: &["waybar"], name: "Waybar", ..BAR },
+    Entry { ids: &["polybar"], name: "Polybar", ..BAR },
+    Entry { ids: &["i3bar", "swaybar", "xmobar", "tint2", "ironbar", "nwg-panel", "eww"], name: "", ..BAR },
+    Entry { ids: &["quickshell", "program:qs"], name: "Quickshell", ..BAR },
+    Entry { ids: &["plank"], name: "Plank", ..DOCK },
+    Entry { ids: &["cairo-dock"], name: "Cairo-Dock", ..DOCK },
+    Entry { ids: &["nwg-dock", "nwg-dock-hyprland"], name: "", ..DOCK },
+    Entry { ids: &["xfdesktop"], name: "Xfce Desktop", ..DESKTOP_ICONS },
+    Entry { ids: &["nemo-desktop"], name: "Nemo Desktop", ..DESKTOP_ICONS },
+    Entry { ids: &["cosmic-files-applet"], name: "COSMIC Desktop", ..DESKTOP_ICONS },
+    Entry { ids: &["org.buddiesofbudgie.budgie-desktop-view"], name: "Budgie Desktop View", ..DESKTOP_ICONS },
+    Entry { ids: &["swaybg", "hyprpaper", "swww-daemon", "awww-daemon"], name: "", ..WALLPAPER },
+    Entry { ids: &["cosmic-bg"], name: "COSMIC Background", ..WALLPAPER },
+    Entry { ids: &["variety"], name: "Variety", ..WALLPAPER },
+    Entry { ids: &["dunst"], name: "Dunst", ..NOTIFICATIONS },
+    Entry { ids: &["program:mako", "service:mako"], name: "mako", ..NOTIFICATIONS },
+    Entry { ids: &["swaync"], name: "SwayNC", ..NOTIFICATIONS },
+    Entry { ids: &["xfce4-notifyd"], name: "Xfce Notifications", ..NOTIFICATIONS },
+    Entry { ids: &["lxqt-notificationd"], name: "LXQt Notifications", ..NOTIFICATIONS },
+    Entry { ids: &["mate-notification-daemon"], name: "MATE Notifications", ..NOTIFICATIONS },
+    Entry { ids: &["cosmic-notifications"], name: "COSMIC Notifications", ..NOTIFICATIONS },
+    Entry { ids: &["rofi"], name: "Rofi", ..LAUNCHER },
+    Entry { ids: &["wofi", "fuzzel", "tofi", "dmenu", "bemenu", "hyprlauncher"], name: "", ..LAUNCHER },
+    Entry { ids: &["ulauncher"], name: "Ulauncher", ..LAUNCHER },
+    Entry { ids: &["program:albert", "desktop:albert"], name: "Albert", ..LAUNCHER },
+    Entry { ids: &["krunner", "plasma-krunner"], name: "KRunner", ..LAUNCHER },
+    Entry { ids: &["lxqt-runner"], name: "LXQt Runner", ..LAUNCHER },
+    Entry { ids: &["cosmic-launcher"], name: "COSMIC Launcher", ..LAUNCHER },
+    Entry { ids: &["cosmic-app-library"], name: "COSMIC Applications", ..LAUNCHER },
+    Entry { ids: &["swayidle", "hypridle", "xss-lock", "xautolock", "light-locker"], name: "", ..IDLE },
+    Entry { ids: &["xscreensaver"], name: "XScreenSaver", ..IDLE },
+    Entry { ids: &["xfce4-screensaver"], name: "Xfce Screensaver", ..IDLE },
+    Entry { ids: &["mate-screensaver"], name: "MATE Screensaver", ..IDLE },
+    Entry { ids: &["cinnamon-screensaver", "cinnamon-screensaver-main.py"], name: "Cinnamon Screensaver", ..IDLE },
+    Entry { ids: &["cosmic-idle"], name: "COSMIC Idle", ..IDLE },
+    Entry { ids: &["swaylock", "hyprlock"], name: "", ..LOCK },
+    Entry {
+        ids: &["i3lock"],
+        name: "",
+        en: ("Locks the screen", "The screen is no longer locked."),
+        pt: ("Bloqueia a tela", "A tela deixa de ficar bloqueada."),
+        es: ("Bloquea la pantalla", "La pantalla deja de estar bloqueada."),
+    },
+    Entry { ids: &["picom", "compton"], name: "", ..EFFECTS },
+    Entry { ids: &["sxhkd", "xbindkeys", "swhkd"], name: "", ..SHORTCUTS },
+    Entry { ids: &["lxqt-globalkeysd"], name: "LXQt Shortcuts", ..SHORTCUTS },
+    Entry { ids: &["redshift", "redshift-gtk"], name: "Redshift", ..NIGHT_LIGHT },
+    Entry { ids: &["gammastep", "gammastep-indicator"], name: "Gammastep", ..NIGHT_LIGHT },
+    Entry { ids: &["wlsunset", "hyprsunset"], name: "", ..NIGHT_LIGHT },
+    Entry { ids: &["copyq"], name: "CopyQ", ..CLIPBOARD },
+    Entry { ids: &["xfce4-clipman"], name: "Clipman", ..CLIPBOARD },
+    Entry { ids: &["gpaste-daemon"], name: "GPaste", ..CLIPBOARD },
+    Entry { ids: &["clipit", "parcellite", "diodon", "wl-paste"], name: "", ..CLIPBOARD },
+    Entry { ids: &["polkit-gnome-authentication-agent-1"], name: "GNOME Polkit Agent", ..ADMIN_PASSWORD },
+    Entry { ids: &["polkit-mate-authentication-agent-1"], name: "MATE Polkit Agent", ..ADMIN_PASSWORD },
+    Entry {
+        ids: &["polkit-kde-authentication-agent-1", "plasma-polkit-agent"],
+        name: "KDE Polkit Agent",
+        ..ADMIN_PASSWORD
+    },
+    Entry { ids: &["lxqt-policykit-agent"], name: "LXQt Polkit Agent", ..ADMIN_PASSWORD },
+    Entry { ids: &["lxpolkit", "hyprpolkitagent", "xfce-polkit"], name: "", ..ADMIN_PASSWORD },
+    Entry { ids: &["xfsettingsd"], name: "Xfce Settings", ..DESKTOP_SETTINGS },
+    Entry { ids: &["mate-settings-daemon"], name: "MATE Settings", ..DESKTOP_SETTINGS },
+    Entry { ids: &["lxsettings-daemon"], name: "LXDE Settings", ..DESKTOP_SETTINGS },
+    Entry { ids: &["cosmic-settings-daemon"], name: "COSMIC Settings", ..DESKTOP_SETTINGS },
+    Entry { ids: &["xsettingsd"], name: "", ..DESKTOP_SETTINGS },
+    Entry { ids: &["xfce4-power-manager"], name: "Xfce Power Manager", ..DESKTOP_POWER },
+    Entry { ids: &["mate-power-manager"], name: "MATE Power Manager", ..DESKTOP_POWER },
+    Entry { ids: &["lxqt-powermanagement"], name: "LXQt Power Management", ..DESKTOP_POWER },
+    Entry { ids: &["flameshot"], name: "Flameshot", ..SCREENSHOTS },
+    Entry { ids: &["ksnip"], name: "ksnip", ..SCREENSHOTS },
+    Entry { ids: &["program:shutter", "desktop:shutter"], name: "Shutter", ..SCREENSHOTS },
+    Entry { ids: &["volumeicon", "pasystray", "mate-volume-control-status-icon"], name: "", ..VOLUME_ICON },
+    Entry {
+        ids: &["nm-applet"],
+        name: "",
+        en: ("Network icon and its passwords", "The icon disappears. The network stays connected."),
+        pt: ("Ícone da rede e senhas do Wi-Fi", "O ícone some. A rede continua conectada."),
+        es: ("Icono de red y claves del Wi-Fi", "El icono desaparece. La red sigue conectada."),
+    },
+    Entry {
+        ids: &["blueman-applet", "blueman-tray"],
+        name: "",
+        en: ("Bluetooth icon", "The icon disappears. The devices stay connected."),
+        pt: ("Ícone do Bluetooth", "O ícone some. Os aparelhos continuam conectados."),
+        es: ("Icono de Bluetooth", "El icono desaparece. Los dispositivos siguen conectados."),
+    },
+    Entry {
+        ids: &["udiskie"],
+        name: "udiskie",
+        en: ("Opens USB drives by itself", "USB drives no longer open by themselves."),
+        pt: ("Abre pen drives sozinho", "Os pen drives deixam de abrir sozinhos."),
+        es: ("Abre las memorias USB solo", "Las memorias USB ya no se abren solas."),
+    },
+    Entry {
+        ids: &["kanshi"],
+        name: "kanshi",
+        en: ("Sets up the monitors", "The monitors stay as they are when you connect another one."),
+        pt: ("Organiza os monitores", "Os monitores ficam como estão quando você ligar outro."),
+        es: ("Organiza los monitores", "Los monitores quedan como están cuando conectes otro."),
+    },
+    Entry {
+        ids: &["conky"],
+        name: "Conky",
+        en: ("System numbers on the desktop", "The numbers disappear until you open it again."),
+        pt: ("Números do sistema na tela", "Os números somem até você abrir de novo."),
+        es: ("Datos del sistema en pantalla", "Los datos desaparecen hasta que lo abras de nuevo."),
+    },
+    Entry {
+        ids: &["unclutter"],
+        name: "",
+        en: ("Hides the mouse when it is still", "The mouse pointer is always visible."),
+        pt: ("Esconde o mouse parado", "O ponteiro do mouse fica sempre visível."),
+        es: ("Oculta el ratón si no se mueve", "El puntero del ratón queda siempre visible."),
+    },
+    Entry {
+        ids: &["cinnamon-launcher"],
+        name: "Cinnamon Launcher",
+        en: ("Opens Cinnamon again if it fails", "Cinnamon no longer comes back by itself."),
+        pt: ("Reabre o Cinnamon se ele falhar", "O Cinnamon deixa de voltar sozinho."),
+        es: ("Reabre Cinnamon si falla", "Cinnamon ya no vuelve solo."),
+    },
+    Entry {
+        ids: &["wnck-applet", "clock-applet", "notification-area-applet"],
+        name: "",
+        en: ("Part of the MATE bar", "This part of the bar disappears, and MATE asks whether to open it again."),
+        pt: ("Parte da barra do MATE", "Essa parte da barra some, e o MATE pergunta se deve abrir de novo."),
+        es: (
+            "Parte de la barra de MATE",
+            "Esta parte de la barra desaparece, y MATE pregunta si debe abrirla de nuevo.",
+        ),
+    },
+    Entry { ids: &["budgie-daemon"], name: "Budgie Daemon", ..DESKTOP_PART },
+    Entry { ids: &["gjs", "gjs-console"], name: "", ..DESKTOP_PART },
+    Entry { ids: &["cosmic-osd", "cosmic-workspaces", "swayosd-server", "xapp-sn-watcher"], name: "", ..DESKTOP_PART },
     Entry {
         ids: &["xorg"],
         name: "Xorg",
@@ -1228,6 +1562,14 @@ static ENTRIES: &[Entry] = &[
         ..SESSION
     },
     Entry { ids: &["ksmserver", "plasma-ksmserver"], name: "Plasma Session", ..SESSION },
+    Entry { ids: &["xfce4-session"], name: "Xfce Session", ..SESSION },
+    Entry { ids: &["lxqt-session"], name: "LXQt Session", ..SESSION },
+    Entry { ids: &["lxsession"], name: "LXSession", ..SESSION },
+    Entry { ids: &["mate-session"], name: "MATE Session", ..SESSION },
+    Entry { ids: &["cinnamon-session", "cinnamon-session-binary"], name: "Cinnamon Session", ..SESSION },
+    Entry { ids: &["budgie-session", "budgie-session-binary"], name: "Budgie Session", ..SESSION },
+    Entry { ids: &["cosmic-session"], name: "COSMIC Session", ..SESSION },
+    Entry { ids: &["icewm-session"], name: "IceWM Session", ..SESSION },
     Entry {
         ids: &[
             "org.gnome.settingsdaemon.a11ysettings",
@@ -1246,6 +1588,25 @@ static ENTRIES: &[Entry] = &[
             "org.gnome.settingsdaemon.sound",
             "org.gnome.settingsdaemon.wacom",
             "org.gnome.settingsdaemon.xsettings",
+            // Without a unit of systemd.
+            "gsd-a11y-settings",
+            "gsd-color",
+            "gsd-datetime",
+            "gsd-housekeeping",
+            "gsd-keyboard",
+            "gsd-media-keys",
+            "gsd-power",
+            "gsd-print-notifications",
+            "gsd-printer",
+            "gsd-rfkill",
+            "gsd-screensaver-proxy",
+            "gsd-sharing",
+            "gsd-smartcard",
+            "gsd-sound",
+            "gsd-usb-protection",
+            "gsd-wacom",
+            "gsd-wwan",
+            "gsd-xsettings",
         ],
         name: "",
         en: ("Part of the GNOME settings", "This part of the settings stops working until you log in again."),
@@ -1255,13 +1616,41 @@ static ENTRIES: &[Entry] = &[
             "Esta parte de los ajustes deja de funcionar hasta que inicies sesión de nuevo.",
         ),
     },
+    Entry {
+        ids: &[
+            "csd-a11y-settings",
+            "csd-background",
+            "csd-clipboard",
+            "csd-color",
+            "csd-housekeeping",
+            "csd-keyboard",
+            "csd-media-keys",
+            "csd-power",
+            "csd-print-notifications",
+            "csd-printer",
+            "csd-screensaver-proxy",
+            "csd-settings-remap",
+            "csd-smartcard",
+            "csd-wacom",
+            "csd-xsettings",
+        ],
+        name: "",
+        ..CINNAMON_SETTINGS
+    },
+    // Its menu entry says "Files".
+    Entry { ids: &["csd-automount"], name: "csd-automount", ..CINNAMON_SETTINGS },
     Entry { ids: &["org.freedesktop.ibus.session.gnome", "ibus", "ibus-daemon"], name: "IBus", ..TYPING },
+    Entry { ids: &["ibus-portal"], name: "", ..TYPING },
     Entry { ids: &["fcitx"], name: "Fcitx", ..TYPING },
     Entry { ids: &["xdg-desktop-portal"], name: "Desktop Portal", ..PORTAL },
     Entry { ids: &["xdg-desktop-portal-gnome"], name: "GNOME Portal", ..PORTAL },
     Entry { ids: &["xdg-desktop-portal-gtk"], name: "GTK Portal", ..PORTAL },
     Entry { ids: &["xdg-desktop-portal-kde", "plasma-xdg-desktop-portal-kde"], name: "KDE Portal", ..PORTAL },
     Entry { ids: &["xdg-desktop-portal-hyprland"], name: "Hyprland Portal", ..PORTAL },
+    Entry { ids: &["xdg-desktop-portal-wlr"], name: "wlroots Portal", ..PORTAL },
+    Entry { ids: &["xdg-desktop-portal-lxqt"], name: "LXQt Portal", ..PORTAL },
+    Entry { ids: &["xdg-desktop-portal-xapp"], name: "Xapp Portal", ..PORTAL },
+    Entry { ids: &["xdg-desktop-portal-cosmic"], name: "COSMIC Portal", ..PORTAL },
     Entry { ids: &["xdg-document-portal", "xdg-permission-store"], name: "", ..PORTAL },
     Entry { ids: &["pipewire"], name: "PipeWire", ..SOUND },
     Entry { ids: &["pipewire-pulse"], name: "PipeWire Pulse", ..SOUND },
@@ -1284,6 +1673,8 @@ static ENTRIES: &[Entry] = &[
     Entry {
         ids: &[
             "gvfs-daemon",
+            "gvfsd",
+            "gvfsd-metadata",
             "gvfs-metadata",
             "gvfs-afc-volume-monitor",
             "gvfs-goa-volume-monitor",
@@ -1307,7 +1698,34 @@ static ENTRIES: &[Entry] = &[
         es: ("Guarda ajustes de los programas", "Los ajustes nuevos no se guardan hasta que vuelva."),
     },
     Entry {
-        ids: &["at-spi-dbus-bus"],
+        ids: &["xfconfd"],
+        name: "",
+        en: ("Keeps the settings of Xfce", "New settings are not saved until it is back."),
+        pt: ("Guarda os ajustes do Xfce", "Os ajustes novos não são salvos até ele voltar."),
+        es: ("Guarda los ajustes de Xfce", "Los ajustes nuevos no se guardan hasta que vuelva."),
+    },
+    Entry {
+        ids: &["tumblerd"],
+        name: "",
+        en: ("Previews of your files", "New files show an icon in place of the preview until it is back."),
+        pt: (
+            "Miniaturas dos seus arquivos",
+            "Arquivos novos aparecem com um ícone no lugar da miniatura até ele voltar.",
+        ),
+        es: (
+            "Miniaturas de tus archivos",
+            "Los archivos nuevos muestran un icono en lugar de la miniatura hasta que vuelva.",
+        ),
+    },
+    Entry {
+        ids: &["bamfdaemon"],
+        name: "",
+        en: ("Tells which windows are open", "Some bars do not show what is open until it is back."),
+        pt: ("Diz quais janelas estão abertas", "Algumas barras não mostram o que está aberto até ele voltar."),
+        es: ("Dice qué ventanas están abiertas", "Algunas barras no muestran lo que está abierto hasta que vuelva."),
+    },
+    Entry {
+        ids: &["at-spi-dbus-bus", "at-spi-bus-launcher", "at-spi2-registryd"],
         name: "",
         en: ("Screen readers and magnifiers", "Screen readers stop working until you log in again."),
         pt: ("Leitores de tela e lupas", "Os leitores de tela param de funcionar até você entrar de novo."),
@@ -1317,7 +1735,13 @@ static ENTRIES: &[Entry] = &[
         ),
     },
     Entry {
-        ids: &["evolution-source-registry", "evolution-calendar-factory", "evolution-addressbook-factory"],
+        ids: &[
+            "evolution-source-registry",
+            "evolution-calendar-factory",
+            "evolution-addressbook-factory",
+            "gnome-shell-calendar-server",
+            "cinnamon-calendar-server.py",
+        ],
         name: "",
         en: ("Calendar and contacts", "They are not updated until it is back."),
         pt: ("Agenda e contatos", "A agenda e os contatos não são atualizados até ele voltar."),
@@ -1329,6 +1753,13 @@ static ENTRIES: &[Entry] = &[
         en: ("Reminders of your calendar", "The reminders stop until you log in again."),
         pt: ("Lembretes da sua agenda", "Os lembretes param até você entrar de novo na sessão."),
         es: ("Recordatorios de tu agenda", "Los recordatorios se detienen hasta que inicies sesión de nuevo."),
+    },
+    Entry {
+        ids: &["goa-identity-service"],
+        name: "",
+        en: ("Signs in to your online accounts", "The accounts of your work or school may ask for the password again."),
+        pt: ("Entra nas suas contas online", "As contas do trabalho ou da escola podem pedir a senha de novo."),
+        es: ("Inicia sesión en tus cuentas", "Las cuentas del trabajo o de la escuela pueden pedir la clave de nuevo."),
     },
     Entry {
         ids: &["onlineaccounts", "goa-daemon"],
@@ -1351,6 +1782,8 @@ static ENTRIES: &[Entry] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actions::VITAL;
+    use crate::group::DESKTOPS;
 
     fn name(id: &str) -> Option<String> {
         find(id, Text::of("en")).map(|label| label.name)
@@ -1430,6 +1863,19 @@ mod tests {
             ("Web server".into(), "Servidor web".into(), "Servidor web".into())
         );
         assert_eq!(find("program:tmux", Text::of("es")).unwrap().on_close, MULTIPLEXER.es.1);
+    }
+
+    /// The text is not enough: nobody reads it before every `k`.
+    #[test]
+    fn what_ends_the_session_cannot_be_closed() {
+        let ends = [DESKTOP, WINDOWS, SESSION, LOGIN_SCREEN].map(|entry| entry.en.1);
+        for entry in ENTRIES.iter().filter(|entry| ends.contains(&entry.en.1)) {
+            // Without the kind, and cut as the kernel cuts the names of processes.
+            let mut names =
+                entry.ids.iter().map(|id| id.rsplit(':').next().unwrap()).map(|id| id.get(..15).unwrap_or(id));
+            let vital = names.any(|id| VITAL.iter().chain(&DESKTOPS).any(|name| name.eq_ignore_ascii_case(id)));
+            assert!(vital, "{:?} says that the session ends", entry.ids);
+        }
     }
 
     /// One wrong letter in an id, and the entry is never seen.

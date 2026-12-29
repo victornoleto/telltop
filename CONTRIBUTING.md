@@ -87,7 +87,8 @@ machine, with the name to use as an id. When the program belongs to a family, on
 ```
 
 Otherwise write what it is, in up to 34 characters, and what happens when it closes, in up to 100, in the three languages.
-Say what people notice, such as `The open conversations stop`, and not how it works. The tests check the rest.
+Say what people notice, such as `The open conversations stop`, and not how it works. A program that takes the session
+along also goes into `VITAL` in `src/actions.rs` or into `DESKTOPS` in `src/group.rs`. The tests check all of it.
 
 ## Adding a language
 
