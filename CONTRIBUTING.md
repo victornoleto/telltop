@@ -25,6 +25,7 @@ The screen never waits for the other two.
 | `src/sockets.rs` | which program listens on which port, and which one uses the network |
 | `src/disk.rs` | which program uses the disks |
 | `src/gpu.rs` | how busy the graphics cards are, and with which programs |
+| `src/sensors.rs` | how hot the processor and the disks are, and what is left in the battery |
 | `src/catalog.rs` | what common programs are, and what is lost by closing them |
 | `src/ai/` | what is sent, how the answer is checked, the cache, and the providers |
 | `src/actions.rs` | what may be closed, and how |
@@ -54,6 +55,11 @@ for the copy that has just ended.
 
 **Graphics card.** Intel and AMD cards say in `/proc/PID/fdinfo` for how long each program kept them working. For NVIDIA
 there is `nvidia-smi`, asked every 10 seconds and never while the card sleeps, because a question wakes it up.
+
+**Heat and battery.** `/sys/class/hwmon` has the thermometers, except the one of an NVIDIA card. A question wakes an SSD
+up for a moment and would keep some hard disks from ever stopping, so SSDs are asked every 10 seconds and hard disks never.
+Intel processors add up the milliseconds in which they ran slower to cool down, and the notice is about their share of the
+time. What a battery gives is averaged over a minute before it is told as time.
 
 A command that is asked again and again gets one second. If it fails, telltop does without it until the next start.
 

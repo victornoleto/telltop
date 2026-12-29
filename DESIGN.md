@@ -53,11 +53,16 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
 - The graphics card needs 110 columns for a card of its own. With less, it is a guest in two places: a number in the title
   of the CPU and a meter below the swap. On a machine without one neither shows.
 - A problem is a few words on the lower border of its card, as in `Low on memory`, and the whole border lights up. There is
-  one at a time, the worst first: memory, disk, CPU. A full swap or a busy CPU is not a problem while no program waits for
-  it. After the problem comes the program that uses the most.
+  one at a time, the worst first: memory, disk, CPU, heat. A full swap or a busy CPU is not a problem while no program waits
+  for it, and heat is one when it slows the CPU down for a quarter of the time. After the problem comes the program that
+  uses the most.
 - Without a problem, a card names who keeps it busy. Busy is a quarter of the CPU or of the graphics card, 10 MB/s of a
   disk and 1 MB/s of the network. A program is named when it is at least half of that.
-- Nothing on a card is cut. What has no room is left out whole: decimals first, then the name, the problem never.
+- How hot something is stands in the title of its card, in the colour of its place between 30 and 100 °C.
+- The battery shows while the machine runs on it, on the right of the lower border of the CPU, and stands out from 15%
+  down. Nobody can tell the time left to the minute, so it is in steps of 10, or of 5 in the last hour.
+- Nothing on a card is cut. What has no room is left out whole: decimals first, then the name, the problem never. The
+  battery gives way only to a problem, its time first.
 - Apps below, full width. From 150 columns on, the detail of the selected program sits beside the list.
 - With the detail beside it, the list has 34 columns for an explanation. After it, dimmed, comes one remark, the first of
   these that holds: `unused for 5h`, `43% in swap`, or the part or folder with at least 40% of the memory.

@@ -6,6 +6,7 @@ use crate::ai::Advice;
 use crate::collect::Disk;
 use crate::group::{Kind, Part, Uses};
 use crate::names::LocalNames;
+use crate::sensors::Battery;
 use ratatui::style::{Color, Modifier};
 use ratatui::{Terminal, backend::TestBackend};
 
@@ -138,6 +139,7 @@ fn invented() -> Ui {
             (shared + 4.0 + 12.0 * noise(own + 40.0) + busy).min(100.0)
         };
         let cores: Vec<f64> = (0..16).map(core).collect();
+        let gpu = if i == READINGS { 13.0 } else { 8.0 + 70.0 * wave(8.0, 13.0) * (0.6 + 0.4 * noise(92.0)) };
         let snapshot = Snapshot {
             cpu: (cores.iter().sum::<f64>() / 16.0 * 1.25).min(100.0),
             cores,
@@ -151,8 +153,11 @@ fn invented() -> Ui {
             net_in: mb(2.8),
             net_out: mb(0.2),
             net: mb(3.0),
-            gpu: Some(13.0),
+            gpu: Some(gpu),
             gpu_mem: Some((980 << 20, 6 * GB)),
+            gpu_temp: Some(50.0),
+            disk_temp: Some(45.0),
+            battery: Some(Battery { percent: 82.0, left: Some(11_400.0) }),
             disks: vec![
                 Disk { mount: "/".into(), total: 500 * GB, used: 305 * GB },
                 Disk { mount: "/home".into(), total: 900 * GB, used: 210 * GB },
