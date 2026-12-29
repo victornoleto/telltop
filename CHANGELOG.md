@@ -4,6 +4,8 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
 ### Added
 
 - **A card for the graphics card.** From 110 columns on it has its own: how busy it is, with whom, its history and how full its memory is. On a narrower screen it stays beside the CPU and in the memory card.
@@ -92,7 +94,8 @@ The first version.
 - **Closes programs safely.** It says what you lose, asks first, and refuses what would take your session down.
 - **Three languages and eight themes.** English, português and español. No theme says anything by colour alone.
 
-[Unreleased]: https://github.com/victornoleto/telltop/compare/v0.4.0...main
+[Unreleased]: https://github.com/victornoleto/telltop/compare/v0.5.0...main
+[0.5.0]: https://github.com/victornoleto/telltop/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/victornoleto/telltop/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/victornoleto/telltop/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/victornoleto/telltop/compare/v0.1.0...v0.2.0
