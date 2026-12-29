@@ -4,10 +4,14 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
+Tells you about its own new versions, comes as a package, and knows the light desktops.
+
 ### Added
 
-- **Tells you about a new version, and updates itself.** Once a day, on opening, it asks GitHub which version is the newest. `Enter` installs it, and then opens it again. The options can make it install by itself or never look, and `telltop --update` does it from the command line. With `cargo` or a package it tells you what to do instead. ([#5](https://github.com/victornoleto/telltop/issues/5))
-- **Packages.** Every version comes with a `.deb` for Debian and Ubuntu, a `.rpm` for Fedora and a package for Arch Linux, on x86_64 and ARM64.
+- **Tells you about a new version, and updates itself.** Once a day, on opening, it asks GitHub which version is the newest, and asks you once about each one: `Enter` installs it and can open it right away. The options can make it install by itself or never look, and `telltop --update` does it from the command line. ([#5](https://github.com/victornoleto/telltop/issues/5))
+- **Packages.** Every version comes with a `.deb` for Debian and Ubuntu, a `.rpm` for Fedora and a package for Arch Linux, on x86_64 and ARM64. They tell you about a new version too, and leave the update to you.
 - **Light desktops, program by program.** With Xfce, LXQt, LXDE, MATE, Cinnamon, Sway, i3 and others, the panel, the window manager and whatever you opened were counted as one program, the login screen or the session. Each has its own row now.
 - **More than 130 more programs explained without AI.** The parts of these desktops, and what people add to them: panels, docks, notifications, launchers, wallpapers and screen locks.
 
@@ -15,14 +19,18 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 
 - **The four cards read the same way.** The title is the name and how hot it is, and each percentage stands beside its own bar. How many GB of memory there are is now on the lower border.
 - **Dialogs stand out.** What is behind them fades, and their text has more room.
+- In Portuguese and Spanish, how often the list refreshes is called `Intervalo` in the options now, so that nobody takes it for the update of telltop.
 
 ### Fixed
 
 - Closing what a light desktop was started by would have ended the session, and nothing said so. telltop refuses it now, as it does for the larger ones.
 - What the message bus starts, such as the GNOME file manager, no longer counts as part of `D-Bus`.
 - On a small terminal, a computer with many threads could have a busy one that did not show.
+- On a narrow terminal, a message on the border of the list was cut short. It has more room now.
 
 ## [0.5.0] - 2026-12-29
+
+Says how hot it gets, what is left in the battery, and each problem on the card it is about.
 
 ### Added
 
@@ -46,11 +54,12 @@ Says who keeps the machine busy: the graphics card, a disk or the network.
 
 ### Added
 
-- **The first row names who is behind it.** While something is busy, it says so: `GPU: ffmpeg, 77%. Network: curl, 3.0 MB/s.` A program is named when it accounts for at least half. When nobody can tell, the speed shows and the name does not. Works without root.
+- **The first row names who is behind it.** While something is busy, it says so: `GPU: ffmpeg, 77%. Network: curl, 3.0 MB/s.` A program is named when it accounts for at least half. When nobody can tell, the speed shows and the name does not. Works without root, and in `telltop --once` too.
 - **Network.** Its speed shows on the border of the disk card. Who uses it is asked only while more than 1 MB/s goes through.
 - **Disk.** Who uses it is named from 10 MB/s on: programs, services and containers. A slow disk comes with a name too.
 - **Graphics card.** Its use shows beside the CPU, and its memory is one more bar in the memory card. Intel, AMD and NVIDIA. An NVIDIA card that sleeps is left asleep. AMD follows what the kernel documents and is not checked on a real card yet.
 - **Also uses.** The detail of a program says what else it takes: `Also uses: GPU 1%, 116 MB of video memory, disk 37.8 MB/s, network 2.9 MB/s.`
+- **On crates.io.** With Rust, `cargo install --locked telltop` builds it. This is the first version there.
 
 ### Changed
 
@@ -60,6 +69,7 @@ Says who keeps the machine busy: the graphics card, a disk or the network.
 ### Fixed
 
 - A line could break between a number and its unit.
+- In a terminal with 60 columns, the unit of the disk speed was cut in half.
 
 ## [0.3.0] - 2026-12-28
 
@@ -69,7 +79,7 @@ Says since when a program runs, where it was opened and on which ports it listen
 
 - **Running for 6h 12min.** The detail of a program says how long it has been running, and in which terminal or editor it was typed.
 - **Unused for 5h.** A program that waits for keys in a terminal says so when nothing was typed or shown there for an hour or more, on its row and for each folder. Servers, tunnels and windows started in a terminal are left out, because people use those without typing there.
-- **Who is on port 3000?** Filter by `:3000`, or only by `:` to see everything that listens. It finds services and containers too, without root.
+- **Who is on port 3000?** Filter by `:3000`, or only by `:` to see everything that listens. It finds services and containers too, without root. The detail of a program lists its ports.
 
 ### Changed
 
@@ -92,7 +102,7 @@ Memory that adds up, and explanations without AI.
 
 ### Changed
 
-- **Memory includes swap.** A program that was moved to swap no longer looks small, and the kernel shows what it really holds.
+- **Memory includes swap.** A program that was moved to swap no longer looks small: from 40% on its row says how much, as in `63% in swap`. The kernel shows what it really holds.
 - A script takes the name of the package it belongs to, instead of the name of its file.
 
 ### Fixed
@@ -112,7 +122,8 @@ The first version.
 - **Closes programs safely.** It says what you lose, asks first, and refuses what would take your session down.
 - **Three languages and eight themes.** English, português and español. No theme says anything by colour alone.
 
-[Unreleased]: https://github.com/victornoleto/telltop/compare/v0.5.0...main
+[Unreleased]: https://github.com/victornoleto/telltop/compare/v0.6.0...main
+[0.6.0]: https://github.com/victornoleto/telltop/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/victornoleto/telltop/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/victornoleto/telltop/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/victornoleto/telltop/compare/v0.2.0...v0.3.0

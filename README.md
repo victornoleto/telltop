@@ -61,7 +61,7 @@ The first start asks for your language and which AI to use, if any.
   has been waiting for you in a terminal for hours.
 - **Finds who is on a port.** Press `/` and type `:3000` to see what holds that port, or only `:` for everything that
   listens. Services and containers too, without root.
-- **Explained without AI.** It knows more than 300 common programs: what each one is, and what you lose by closing it.
+- **Explained without AI.** It knows more than 450 common programs: what each one is, and what you lose by closing it.
 - **Explained by AI, if you want.** For all the others, such as extensions and your own services. Works with Claude Code,
   Codex CLI, the Claude API, OpenRouter, OpenAI or a local Ollama. It is off until you choose one, and
   `telltop --show-prompt` prints [exactly what would be sent](#what-is-sent).
