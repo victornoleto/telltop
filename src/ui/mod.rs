@@ -127,6 +127,7 @@ pub enum Action {
 #[derive(Default)]
 pub struct History {
     pub cpu: VecDeque<f64>,
+    pub gpu: VecDeque<f64>,
     pub mem: VecDeque<f64>,
     /// Bytes per second.
     pub read: VecDeque<f64>,
@@ -146,6 +147,7 @@ impl History {
         };
         let snapshot = &reading.snapshot;
         push(&mut self.cpu, snapshot.cpu, HISTORY);
+        push(&mut self.gpu, snapshot.gpu.unwrap_or(0.0), HISTORY);
         push(&mut self.mem, 100.0 * snapshot.mem_used as f64 / snapshot.mem_total.max(1) as f64, HISTORY);
         push(&mut self.read, snapshot.disk_read, HISTORY);
         push(&mut self.write, snapshot.disk_write, HISTORY);
@@ -1025,7 +1027,7 @@ pub mod tests {
     }
 
     #[test]
-    fn the_cards_say_how_busy_and_how_full_the_graphics_card_is() {
+    fn without_room_for_its_own_the_graphics_card_is_a_guest_of_the_other_cards() {
         let (mut ui, now) = started(vec![]);
         let mut show = |cpu: f64, temp: Option<f64>, gpu: Option<f64>, gpu_mem: Option<(u64, u64)>, width: u16| {
             let mut snapshot = reading(vec![]).snapshot.clone();
@@ -1047,13 +1049,37 @@ pub mod tests {
             "the use matters most"
         );
         assert_eq!(title(show(100.0, Some(98.0), None, None, 60)), " CPU 100%  98°C ");
-        for width in [60, 100, 160] {
+        for width in [60, 100, 109] {
             let bars = |text: &str| text.lines().filter(|line| line.contains("│ GPU ") && line.contains("■")).count();
             assert_eq!(bars(&show(9.0, None, Some(13.0), None, width)), 0, "it shares the RAM, which has its bar");
             let text = show(9.0, None, Some(13.0), Some((2 * GB, 8 * GB)), width);
             assert_eq!(bars(&text), 1, "{text}");
             assert!(text.lines().any(|line| line.contains("│ GPU ") && line.contains(" 25% ")), "{text}");
         }
+    }
+
+    #[test]
+    fn a_wide_screen_has_a_card_for_the_graphics_card() {
+        let (mut ui, now) = started(vec![]);
+        let mut show = |gpu: Option<f64>, gpu_mem: Option<(u64, u64)>, width: u16| {
+            let snapshot = Snapshot { gpu, gpu_mem, ..reading(vec![]).snapshot.clone() };
+            let mut game = app("program:Game", 900, 2.0);
+            game.uses.gpu = 60.0;
+            ui.update(Arc::new(Reading { snapshot, apps: vec![game] }), now);
+            screen(&mut ui, width, 16)
+        };
+        for width in [110, 160, 200] {
+            let text = show(Some(80.0), Some((2 * GB, 8 * GB)), width);
+            let titles = borders(&text, ABOVE);
+            assert_eq!(titles[..2], [" CPU 12%  58°C ", " GPU 80% "], "{width}");
+            assert_eq!(borders(&text, BELOW)[..2], ["", " Game 60% "], "{width}");
+            let bar = |label: &str| text.lines().any(|line| line.contains(label) && line.contains(" 25% │"));
+            assert!(bar("│ Memory ■") && !bar("│ GPU "), "its memory is on its own card:\n{text}");
+            assert_eq!(titles.len(), 4);
+        }
+        assert!(!show(Some(80.0), None, 160).contains("│ Memory ■"), "it shares the RAM, which has its card");
+        assert_eq!(borders(&show(None, None, 160), ABOVE).len(), 3, "there is none");
+        assert_eq!(borders(&show(Some(80.0), None, 109), ABOVE).len(), 3, "there is no room");
     }
 
     #[test]
@@ -1359,14 +1385,31 @@ pub mod tests {
 
     #[test]
     fn any_terminal_size_draws_without_panicking() {
-        let (mut ui, now) = started((0..40).map(|i| app(&format!("program:p{i}"), 1000 - i, 0.0)).collect());
+        let apps: Vec<App> = (0..40).map(|i| app(&format!("program:p{i}"), 1000 - i, 0.0)).collect();
+        let (mut ui, now) = started(apps.clone());
         let options = View::Options(Choosing { row: 0, before: Box::new(english()) });
-        for view in [View::List, View::Detail, View::Help(Box::new(View::List)), View::Menu(0), options] {
-            ui.view = view;
-            for (w, h) in [(1, 1), (10, 3), (59, 40), (60, 16), (80, 24), (120, 40), (150, 40), (200, 50), (400, 100)] {
-                let text = screen(&mut ui, w, h);
-                if w == 59 {
-                    assert!(text.contains("60x16"), "says which size it needs");
+        let everything = Snapshot {
+            gpu: Some(100.0),
+            gpu_mem: Some((GB, GB)),
+            cpu_pressure: 90.0,
+            io_pressure: 90.0,
+            net_in: 1e12,
+            net_out: 1e12,
+            disk_read: 1e12,
+            disk_write: 1e12,
+            ..reading(vec![]).snapshot.clone()
+        };
+        for snapshot in [ui.reading.snapshot.clone(), everything] {
+            ui.update(Arc::new(Reading { snapshot, apps: apps.clone() }), now);
+            for view in [View::List, View::Detail, View::Help(Box::new(View::List)), View::Menu(0), options.clone()] {
+                ui.view = view;
+                for (w, h) in
+                    [(1, 1), (10, 3), (59, 40), (60, 16), (80, 24), (120, 40), (150, 40), (200, 50), (400, 100)]
+                {
+                    let text = screen(&mut ui, w, h);
+                    if w == 59 {
+                        assert!(text.contains("60x16"), "says which size it needs");
+                    }
                 }
             }
         }
@@ -1857,6 +1900,11 @@ pub mod tests {
         assert_eq!(colours(&mut ui, &theme, newest_column, is_dots).len(), 4, "CPU graph");
         let first_disk = Rect::new(107, 1, 30, 1);
         assert_eq!(colours(&mut ui, &theme, first_disk, |s| s == "■").len(), 4, "disk meter");
+
+        let busy = Snapshot { gpu: Some(100.0), ..ui.reading.snapshot.clone() };
+        ui.update(Arc::new(Reading { snapshot: busy, apps: vec![] }), now);
+        let newest_column = Rect::new(73, 1, 1, 8);
+        assert_eq!(colours(&mut ui, &theme, newest_column, is_dots).len(), 4, "GPU graph");
     }
 
     #[test]

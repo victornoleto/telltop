@@ -4,6 +4,10 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- **A card for the graphics card.** From 110 columns on it has its own: how busy it is, with whom, its history and how full its memory is. On a narrower screen it stays beside the CPU and in the memory card.
+
 ### Changed
 
 - **The sentence on top is gone.** What it said is now on the card it is about. A problem is a few words on the lower border of its card, as in `Low on memory`, and the whole border lights up. Who keeps the CPU, the graphics card, a disk or the network busy stands on the border too. The list gains a row, and `telltop --once` still opens with the sentence.

@@ -18,9 +18,8 @@ A tool for daily use. The screen has one job: say what weighs on the machine in 
 
 ## Colour
 
-CPU, memory and disk have a colour each, for their graph, meters and border. The network is a guest on the border of the
-disk. The GPU is one in two places, with a number in the title of the CPU and a meter below the swap, and on a machine
-without a GPU neither shows.
+CPU, memory and disk have a colour each, for their graph, meters and border. The graphics card has the colour of the CPU,
+because both compute. The network is a guest on the border of the disk.
 
 Within a card there are four flat steps from little to full, with a jump between them that is meant to show, as in btop.
 
@@ -49,7 +48,10 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
 
 ## Layout
 
-- Cards on top: CPU, memory, disk and network. A history graph takes whatever height is left, so no card has a hole.
+- Cards on top: CPU, graphics card, memory, disk and network. A history graph takes whatever height is left, so no card
+  has a hole.
+- The graphics card needs 110 columns for a card of its own. With less, it is a guest in two places: a number in the title
+  of the CPU and a meter below the swap. On a machine without one neither shows.
 - A problem is a few words on the lower border of its card, as in `Low on memory`, and the whole border lights up. There is
   one at a time, the worst first: memory, disk, CPU. A full swap or a busy CPU is not a problem while no program waits for
   it. After the problem comes the program that uses the most.

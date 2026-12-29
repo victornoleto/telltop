@@ -19,6 +19,8 @@ const MIN_WIDTH: u16 = 60;
 const MIN_HEIGHT: u16 = 16;
 /// From this width on, the detail fits beside the list.
 const WIDE: u16 = 150;
+/// From this width on, there is room for a fourth card.
+const FOUR_CARDS: u16 = 110;
 
 pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
     let area = frame.area();
@@ -34,11 +36,21 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
         _ => 6,
     };
     let [top, main] = Layout::vertical([Constraint::Length(cards), Constraint::Fill(1)]).areas(area);
-    let half = if area.width >= 100 { 50 } else { 40 };
-    let [cpu, mem, disk] =
-        Layout::horizontal([Constraint::Percentage(half), Constraint::Fill(1), Constraint::Fill(1)]).areas(top);
-    cpu_card(frame, cpu, ui, theme);
-    memory_card(frame, mem, ui, theme);
+    // Without room for its own card, the graphics card is a guest of the CPU and of the memory.
+    let guest = area.width < FOUR_CARDS || ui.reading.snapshot.gpu.is_none();
+    let widths = if guest {
+        let half = if area.width >= 100 { 50 } else { 40 };
+        [Constraint::Percentage(half), Constraint::Length(0), Constraint::Fill(1), Constraint::Fill(1)]
+    } else {
+        // The disk has the most to say.
+        [Constraint::Percentage(34), Constraint::Percentage(20), Constraint::Percentage(20), Constraint::Fill(1)]
+    };
+    let [cpu, gpu, mem, disk] = Layout::horizontal(widths).areas(top);
+    cpu_card(frame, cpu, ui, theme, guest);
+    if !guest {
+        gpu_card(frame, gpu, ui, theme);
+    }
+    memory_card(frame, mem, ui, theme, guest);
     disk_card(frame, disk, ui, theme);
 
     let in_detail = match &ui.view {
@@ -136,6 +148,13 @@ fn meter_line(label: &str, label_width: usize, percent: f64, width: usize, tone:
     Line::from(spans)
 }
 
+/// Meters, with the history in whatever height is left.
+fn meters(frame: &mut Frame, area: Rect, lines: Vec<Line>, history: &VecDeque<f64>, tone: Tone, theme: &Theme) {
+    let [top, bottom] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1)]).areas(area);
+    frame.render_widget(Paragraph::new(lines), top);
+    frame.render_widget(Paragraph::new(plot(history.iter(), 100.0, bottom, tone, theme)), bottom);
+}
+
 /// Each row has the colour of its height.
 fn plot<'a>(
     values: impl DoubleEndedIterator<Item = &'a f64>,
@@ -166,18 +185,28 @@ fn spark(values: &VecDeque<f64>, max: f64, width: usize, theme: &Theme) -> Vec<S
         .collect()
 }
 
-fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
+/// `CPU 34%`
+fn in_use(what: &str, percent: f64, theme: &Theme) -> Span<'static> {
+    Span::styled(format!("{what} {percent:.0}%"), theme.title())
+}
+
+/// From a cool idle to where processors slow themselves down.
+fn degrees(temp: f64, tone: Tone, theme: &Theme) -> Span<'static> {
+    Span::styled(format!("{temp:.0}°C"), theme.number(tone, (temp - 30.0) / 70.0))
+}
+
+fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: bool) {
     let s = &ui.reading.snapshot;
     let room = area.width as usize - 2;
-    let name = |what: &str, percent: f64| Span::styled(format!("{what} {percent:.0}%"), theme.title());
-    // From a cool idle to where processors slow themselves down.
-    let hot = |temp: f64| Span::styled(format!("{temp:.0}°C"), theme.number(Tone::Cpu, (temp - 30.0) / 70.0));
+    let guest = s.gpu.filter(|_| with_gpu);
     let title = |temp: Option<f64>, gap| {
-        let parts = [Some(name("CPU", s.cpu)), temp.map(hot), s.gpu.map(|gpu| name("GPU", gpu))];
+        let temp = temp.map(|temp| degrees(temp, Tone::Cpu, theme));
+        let parts = [Some(in_use("CPU", s.cpu, theme)), temp, guest.map(|gpu| in_use("GPU", gpu, theme))];
         joined(parts.into_iter().flatten(), gap)
     };
     let title = on_border([title(s.temp, "  "), title(s.temp, " "), title(None, "  ")], room);
-    let gpu = user(Resource::Gpu, ui, theme).map(|user| Span::styled(format!("GPU: {}", user.content), user.style));
+    let gpu = user(Resource::Gpu, ui, theme).filter(|_| with_gpu);
+    let gpu = gpu.map(|user| Span::styled(format!("GPU: {}", user.content), user.style));
     let full = problem(State::Cpu, ui.text.cpu_full, ui, theme);
     let border = border(&full, Tone::Cpu, theme);
     let below = [full, user(Resource::Cpu, ui, theme), gpu].into_iter().flatten().collect();
@@ -230,7 +259,24 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     }
 }
 
-fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
+/// Like the one of the CPU, with a meter for the memory of its own.
+fn gpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
+    let s = &ui.reading.snapshot;
+    let room = area.width as usize - 2;
+    let title = Line::from(in_use("GPU", s.gpu.unwrap_or(0.0), theme));
+    let below = user(Resource::Gpu, ui, theme).map(Line::from);
+    let block = card(on_border([title], room), theme.border(Tone::Cpu)).title_bottom(on_border(below, room));
+    let inner = block.inner(area).inner(Margin::new(1, 0));
+    frame.render_widget(block, area);
+    let label = ui.text.memory;
+    let memory = s.gpu_mem.map(|(used, total)| {
+        let percent = 100.0 * used as f64 / total.max(1) as f64;
+        meter_line(label, label.chars().count(), percent, inner.width as usize, Tone::Cpu, theme)
+    });
+    meters(frame, inner, Vec::from_iter(memory), &ui.history.gpu, Tone::Cpu, theme);
+}
+
+fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: bool) {
     let s = &ui.reading.snapshot;
     let t = ui.text;
     let room = area.width as usize - 2;
@@ -255,12 +301,10 @@ fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     if s.swap_total > 0 {
         lines.push(meter_line(t.swap, 4, percent(s.swap_used, s.swap_total), width, Tone::Memory, theme));
     }
-    if let Some((used, total)) = s.gpu_mem {
+    if let Some((used, total)) = s.gpu_mem.filter(|_| with_gpu) {
         lines.push(meter_line("GPU", 4, percent(used, total), width, Tone::Memory, theme));
     }
-    let [top, bottom] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1)]).areas(inner);
-    frame.render_widget(Paragraph::new(lines), top);
-    frame.render_widget(Paragraph::new(plot(ui.history.mem.iter(), 100.0, bottom, Tone::Memory, theme)), bottom);
+    meters(frame, inner, lines, &ui.history.mem, Tone::Memory, theme);
 }
 
 /// Two speeds in less and less room: `2.8` with `0.2 MB/s`, then without the unit, then without decimals.

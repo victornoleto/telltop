@@ -122,6 +122,9 @@ impl Graphics {
         // A command takes longer than all the rest, so the first screen does not wait for it.
         if self.start.elapsed() >= Duration::from_secs(1) {
             loads.extend(self.nvidia.look());
+        } else if !self.nvidia.cards.is_empty() {
+            // It will have something to say, so the screen makes room for it.
+            loads.push(Load { percent: Some(0.0), ..Load::default() });
         }
         sum_up(loads)
     }
@@ -635,6 +638,21 @@ mod tests {
         assert_eq!((nvidia.look()[0].percent, asked(&root)), (Some(47.0), 2));
         assert_eq!((later(&mut nvidia)[0].percent, asked(&root)), (Some(47.0), 3));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_card_that_was_not_asked_yet_is_already_there() {
+        let (root, nvidia) = two_cards("not-yet", "47, 1024, 6141\n0, 2, 8192\n", PROGRAMS);
+        let mut graphics = Graphics { nvidia, ..Default::default() };
+        assert_eq!(
+            (graphics.look([].into_iter()).percent, asked(&root)),
+            (Some(0.0), 0),
+            "the screen has a place for it"
+        );
+        graphics.start = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+        assert_eq!(graphics.look([].into_iter()).percent, Some(47.0));
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(Graphics::default().look([].into_iter()).percent, None, "there is none");
     }
 
     #[test]
