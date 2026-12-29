@@ -117,13 +117,18 @@ fn newest_at(releases: &str, text: &Text) -> Result<Version, String> {
     });
     let client = Client::builder().user_agent("telltop").referer(false).redirect(policy);
     let ask = async {
-        let client = client.timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
+        // Fails on a system without certificates, and only the innermost error says so.
+        let client = client.timeout(Duration::from_secs(10)).build().map_err(|e| innermost(&e))?;
         let answer = client.head(format!("{releases}/latest")).send().await;
         answer.map_err(|e| fill(if e.is_timeout() { text.too_slow } else { text.no_connection }, &["github.com"]))
     };
     let answer = block_on(ask)?;
     let to = answer.headers().get(LOCATION).and_then(|to| to.to_str().ok());
     to.and_then(|to| Version::parse(to.rsplit_once("/tag/v")?.1)).ok_or_else(|| text.unreadable.into())
+}
+
+fn innermost(error: &dyn std::error::Error) -> String {
+    error.source().map_or_else(|| error.to_string(), innermost)
 }
 
 /// The newest version, if it is newer than this one, and whether that is news. Looks once a day, and `file` remembers
