@@ -14,7 +14,8 @@ curl -fsSL https://raw.githubusercontent.com/victornoleto/telltop/main/install.s
 ```
 
 It downloads the latest release, checks it and puts one file in `~/.local/bin`, without root. The same line updates it.
-It works on any Linux with cgroup v2, which is every current distribution with systemd, on x86_64 and ARM64.
+It works on any Linux with cgroup v2, which is every current distribution with systemd, on x86_64 and ARM64. What each
+version brought is in the [changelog](CHANGELOG.md).
 
 With Rust 1.94 or newer you can build it instead:
 

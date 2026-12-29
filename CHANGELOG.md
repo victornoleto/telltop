@@ -1,0 +1,83 @@
+# Changelog
+
+What changed in each version of telltop, newest first. The format follows [Keep a Changelog](https://keepachangelog.com), and each version has [a page of its own](https://github.com/victornoleto/telltop/releases) with the same text and a picture.
+
+## [Unreleased]
+
+## [0.4.0] - 2026-12-29
+
+Says who keeps the machine busy: the graphics card, a disk or the network.
+
+### Added
+
+- **The first row names who is behind it.** While something is busy, it says so: `GPU: ffmpeg, 77%. Network: curl, 3.0 MB/s.` A program is named when it accounts for at least half. When nobody can tell, the speed shows and the name does not. Works without root.
+- **Network.** Its speed shows on the border of the disk card. Who uses it is asked only while more than 1 MB/s goes through.
+- **Disk.** Who uses it is named from 10 MB/s on: programs, services and containers. A slow disk comes with a name too.
+- **Graphics card.** Its use shows beside the CPU, and its memory is one more bar in the memory card. Intel, AMD and NVIDIA. An NVIDIA card that sleeps is left asleep. AMD follows what the kernel documents and is not checked on a real card yet.
+- **Also uses.** The detail of a program says what else it takes: `Also uses: GPU 1%, 116 MB of video memory, disk 37.8 MB/s, network 2.9 MB/s.`
+
+### Changed
+
+- The diagnosis by AI gets these numbers as well. The addresses that programs connect to are never sent.
+- telltop takes 0.9% of one CPU thread instead of 0.6%, and 1.5% while it looks for who uses the network.
+
+### Fixed
+
+- A line could break between a number and its unit.
+
+## [0.3.0] - 2026-12-28
+
+Says since when a program runs, where it was opened and on which ports it listens.
+
+### Added
+
+- **Running for 6h 12min.** The detail of a program says how long it has been running, and in which terminal or editor it was typed.
+- **Unused for 5h.** A program that waits for keys in a terminal says so when nothing was typed or shown there for an hour or more, on its row and for each folder. Servers, tunnels and windows started in a terminal are left out, because people use those without typing there.
+- **Who is on port 3000?** Filter by `:3000`, or only by `:` to see everything that listens. It finds services and containers too, without root.
+
+### Changed
+
+- The diagnosis by AI gets these times too, and the same numbers as the list. Ports, folders and who opened a program are never sent.
+
+### Fixed
+
+- A folder with a very long name pushed the CPU and the weight off the row.
+
+## [0.2.0] - 2026-12-28
+
+Memory that adds up, and explanations without AI.
+
+### Added
+
+- **The first row says how the machine is doing:** all good, low on memory, a slow disk or a full CPU. When memory or CPU is short, it names the program that uses the most.
+- **320 common programs come explained**, in English, Portuguese and Spanish, with what you lose if you close them. The AI is asked only about the others.
+- **Sessions by folder.** A terminal program that runs in several folders shows how much each one uses. The folders are never sent to the AI.
+- **Light programs share one row.** `Enter` lists them.
+
+### Changed
+
+- **Memory includes swap.** A program that was moved to swap no longer looks small, and the kernel shows what it really holds.
+- A script takes the name of the package it belongs to, instead of the name of its file.
+
+### Fixed
+
+- Programs installed with Flatpak were not recognised.
+- The dialog that closes a program could say twice that unsaved work may be lost.
+
+## [0.1.0] - 2026-12-28
+
+The first version.
+
+### Added
+
+- **Programs, not processes.** Thirty Chrome processes are one line. Open it to see what is inside: tabs, extensions, helpers, and every process with its PID.
+- **Honest memory.** Shared memory is counted once.
+- **Explained by AI, if you want.** Works with Claude Code, Codex CLI, the Claude API, OpenRouter, OpenAI or a local Ollama. It is off until you choose one.
+- **Closes programs safely.** It says what you lose, asks first, and refuses what would take your session down.
+- **Three languages and eight themes.** English, português and español. No theme says anything by colour alone.
+
+[Unreleased]: https://github.com/victornoleto/telltop/compare/v0.4.0...main
+[0.4.0]: https://github.com/victornoleto/telltop/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/victornoleto/telltop/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/victornoleto/telltop/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/victornoleto/telltop/commits/v0.1.0

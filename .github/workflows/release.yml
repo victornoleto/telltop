@@ -38,8 +38,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
       - run: sha256sum telltop-*.tar.gz > SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes telltop-*.tar.gz SHA256SUMS
+      - run: docs/notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+      # The list of pull requests comes after them.
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --notes-file notes.md telltop-*.tar.gz SHA256SUMS

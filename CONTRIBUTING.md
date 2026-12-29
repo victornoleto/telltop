@@ -86,6 +86,14 @@ Say what people notice, such as `The open conversations stop`, and not how it wo
 Copy one of the `Text` blocks in `src/text.rs`, translate it and add it to `Text::ALL`. The compiler finds what is
 missing, and a test finds what does not fit a small screen. The catalogue takes one more field with its texts.
 
+## Changelog and releases
+
+What people notice gets a line in [CHANGELOG.md](CHANGELOG.md), under `Unreleased`, in the words of the screen. An item
+stays on one line, however long, because the page of the version keeps the line breaks.
+
+For a release, `Unreleased` becomes a number and a date, `Cargo.toml` gets the same number, and `main` gets the tag, such
+as `v0.4.0`. The workflow then builds the files and makes the page of the version from its part of the changelog.
+
 ## Models
 
 Lists of models get old. They are in `Provider::models` in `src/config.rs`, the small and cheap one first.
