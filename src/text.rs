@@ -11,6 +11,7 @@ pub struct Text {
     pub memory_short: &'static str,
     pub disk_slow: &'static str,
     pub cpu_full: &'static str,
+    pub cpu_hot: &'static str,
 
     // The first line of `--once`, which starts with a problem or with the first of these.
     pub fine: &'static str,
@@ -243,6 +244,7 @@ static EN: Text = Text {
     memory_short: "Low on memory",
     disk_slow: "Slow disk",
     cpu_full: "CPU is full",
+    cpu_hot: "CPU slowed by heat",
     fine: "All good",
     memory_left: "{} of memory left.",
     uses_most: "{} uses the most, {}.",
@@ -437,6 +439,7 @@ static PT_BR: Text = Text {
     memory_short: "Falta memória",
     disk_slow: "Disco lento",
     cpu_full: "CPU cheia",
+    cpu_hot: "CPU lenta por calor",
     fine: "Tudo bem",
     memory_left: "Sobram {} de memória.",
     uses_most: "Quem mais usa é {}, {}.",
@@ -631,6 +634,7 @@ static ES: Text = Text {
     memory_short: "Falta memoria",
     disk_slow: "Disco lento",
     cpu_full: "CPU llena",
+    cpu_hot: "CPU lenta por calor",
     fine: "Todo bien",
     memory_left: "Quedan {} de memoria.",
     uses_most: "Quien más usa es {}, {}.",

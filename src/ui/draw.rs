@@ -209,8 +209,9 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: boo
     let gpu = user(Resource::Gpu, ui, theme).filter(|_| with_gpu);
     let gpu = gpu.map(|user| Span::styled(format!("GPU: {}", user.content), user.style));
     let full = problem(State::Cpu, ui.text.cpu_full, ui, theme);
-    let border = border(&full, Tone::Cpu, theme);
-    let below = [full, user(Resource::Cpu, ui, theme), gpu].into_iter().flatten().collect();
+    let problem = full.or(problem(State::Heat, ui.text.cpu_hot, ui, theme));
+    let border = border(&problem, Tone::Cpu, theme);
+    let below = [problem, user(Resource::Cpu, ui, theme), gpu].into_iter().flatten().collect();
     let block = card(on_border(titles, room), border).title_bottom(on_border(fewer_and_fewer(below), room));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);

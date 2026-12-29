@@ -1,5 +1,6 @@
 //! How hot the processor and the disks are, as the kernel shows it in `/sys`.
 
+use crate::collect::smooth;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -15,6 +16,10 @@ pub struct Sensors {
     disks: Vec<PathBuf>,
     /// When the disks were last asked, and how hot the hottest one was.
     disk: Option<(Instant, Option<f64>)>,
+    /// The files that add up the milliseconds slowed by heat, with what they last said. Only Intel processors have them,
+    /// one for each thread. Recent kernels only count in one of those, and it may be any of them.
+    slowed: Vec<(PathBuf, u64)>,
+    heat: Option<f64>,
 }
 
 impl Sensors {
@@ -31,7 +36,10 @@ impl Sensors {
                 _ => {}
             }
         }
-        Self { cpu, disks, disk: None }
+        let threads = fs::read_dir(sys.join("devices/system/cpu")).into_iter().flatten().flatten();
+        let slowed = threads.map(|thread| thread.path().join("thermal_throttle/package_throttle_total_time_ms"));
+        let slowed = slowed.filter(|file| file.exists()).map(|file| (file, 0)).collect();
+        Self { cpu, disks, disk: None, slowed, heat: None }
     }
 
     pub fn cpu(&self) -> Option<f64> {
@@ -48,6 +56,24 @@ impl Sensors {
         let temp = self.disks.iter().filter_map(|disk| degrees(disk)).max_by(f64::total_cmp);
         self.disk = Some((Instant::now(), temp));
         temp
+    }
+
+    /// Percent of the time in which the processor ran slower to cool down, averaged like the CPU. `elapsed` is in seconds,
+    /// since the last question.
+    pub fn heat(&mut self, elapsed: Option<f64>) -> f64 {
+        let mut longest = 0;
+        for (file, before) in &mut self.slowed {
+            if let Some(now) = fs::read_to_string(file).ok().and_then(|text| text.trim().parse::<u64>().ok()) {
+                longest = longest.max(now.saturating_sub(std::mem::replace(before, now)));
+            }
+        }
+        // The first question has nothing to be compared with.
+        let Some(elapsed) = elapsed else { return 0.0 };
+        // A hot spell is added when it ends, so a long one can be more than the time that passed.
+        let now = (longest as f64 / 10.0 / elapsed.max(0.001)).min(100.0);
+        let heat = self.heat.map_or(now, |before| smooth(before, now, elapsed));
+        self.heat = Some(heat);
+        heat
     }
 }
 
@@ -117,6 +143,31 @@ mod tests {
         assert_eq!((sensors.cpu(), sensors.disk()), (Some(66.0), Some(51.85)), "a disk may rest for 10 s");
         sensors.disk = Instant::now().checked_sub(Duration::from_secs(10)).map(|asked| (asked, None));
         assert_eq!(sensors.disk(), Some(55.85));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_time_slowed_by_heat_is_a_share_of_the_time_that_passed() {
+        let file = |cpu: u8| format!("devices/system/cpu/cpu{cpu}/thermal_throttle/package_throttle_total_time_ms");
+        let root = sys("heat", &[(&file(0), "5000"), (&file(7), "9000"), ("devices/system/cpu/online", "0-7")]);
+        let mut sensors = Sensors::new(&root);
+        let mut heat = |cpu: u8, total: &str, elapsed: Option<f64>| {
+            write(&root, &file(cpu), total);
+            sensors.heat(elapsed)
+        };
+        assert_eq!(heat(0, "5000", None), 0.0, "nobody knows when that was");
+        assert_eq!(heat(7, "9500", Some(2.0)), 25.0, "one thread may count for the whole processor");
+        assert_eq!(heat(0, "7000", Some(2.0)).round(), 50.0, "a steady number, as the one of the CPU");
+        assert_eq!(heat(0, "7000", Some(1000.0)).round(), 0.0);
+        assert_eq!(heat(0, "90000", Some(2.0)).round(), 33.0, "a long spell is only counted when it ends");
+        let before = heat(0, "90000", Some(0.0));
+        assert!((0.0..=before).contains(&heat(0, "10", Some(2.0))), "it started to count again");
+        fs::remove_dir_all(&root).unwrap();
+        assert!(sensors.heat(Some(2.0)) < before, "the files are gone");
+
+        let root = sys("no-heat", &[("devices/system/cpu/cpu0/topology/core_id", "0")]);
+        let mut amd = Sensors::new(&root);
+        assert_eq!((amd.heat(None), amd.heat(Some(2.0))), (0.0, 0.0));
         fs::remove_dir_all(root).unwrap();
     }
 

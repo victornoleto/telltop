@@ -344,6 +344,7 @@ pub fn diagnose_prompt(
         "cpu_percent": s.cpu.round(),
         "time_waiting_for_cpu_percent": tenth(s.cpu_pressure.into()),
         "time_waiting_for_disk_percent": tenth(s.io_pressure.into()),
+        "time_slowed_by_heat_percent": whole(s.heat),
         "threads": s.cores.len(),
         "network": moving(s.net),
         "disk": moving(s.disk),
@@ -634,6 +635,7 @@ pub mod tests {
         let s = &mut reading.snapshot;
         let mb = |n: f64| n * MB as f64;
         (s.net, s.disk, s.gpu, s.gpu_mem) = (mb(3.0), mb(120.0), Some(47.4), Some((1 << 30, 6 << 30)));
+        s.heat = 12.3;
         // It weighs nothing in memory and CPU, and all of these weigh more there.
         let heavier = (0..20).map(|i| App { id: format!("program:big{i}"), mem: 500 * MB, ..Default::default() });
         reading.apps.extend(heavier);
@@ -649,6 +651,7 @@ pub mod tests {
         assert_eq!((&machine["network"], &machine["disk"]), (&json!("3.0 MB/s"), &json!("120 MB/s")));
         assert_eq!((&machine["gpu_percent"], &machine["gpu_memory_used"]), (&json!(47.0), &json!("1.0 GB")));
         assert_eq!(machine["gpu_memory_total"], json!("6.0 GB"));
+        assert_eq!(machine["time_slowed_by_heat_percent"], json!(12.0));
 
         let new = |busy: &[Value], quiet: &[Value]| {
             let quiet = fields(quiet);
@@ -661,7 +664,7 @@ pub mod tests {
         );
         assert_eq!(
             new(std::slice::from_ref(&machine), &[quiet]),
-            ["disk", "gpu_memory_total", "gpu_memory_used", "gpu_percent", "network"]
+            ["disk", "gpu_memory_total", "gpu_memory_used", "gpu_percent", "network", "time_slowed_by_heat_percent"]
         );
     }
 

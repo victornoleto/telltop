@@ -66,6 +66,8 @@ pub struct Snapshot {
     pub cpu_pressure: f32,
     pub mem_pressure: f32,
     pub io_pressure: f32,
+    /// Share of the time in which the processor ran slower to cool down, 0 to 100, averaged like the CPU.
+    pub heat: f64,
 }
 
 impl Snapshot {
@@ -194,8 +196,8 @@ impl Collector {
         self.last = Some(Instant::now());
         self.sample += 1;
 
-        let (temp, disk_temp) = (self.sensors.cpu(), self.sensors.disk());
-        let mut snapshot = Snapshot { temp, disk_temp, disks: disks(), ..Default::default() };
+        let (temp, disk_temp, heat) = (self.sensors.cpu(), self.sensors.disk(), self.sensors.heat(elapsed));
+        let mut snapshot = Snapshot { temp, disk_temp, heat, disks: disks(), ..Default::default() };
         self.read_cpu(&mut snapshot);
         let disks = whole_disks(procfs::diskstats().unwrap_or_default());
         let disk = self.disk.next(disk_bytes(&disks), elapsed);

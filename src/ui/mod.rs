@@ -1415,6 +1415,7 @@ pub mod tests {
             gpu_mem: Some((GB, GB)),
             gpu_temp: Some(100.0),
             disk_temp: Some(100.0),
+            heat: 90.0,
             cpu_pressure: 90.0,
             io_pressure: 90.0,
             net_in: 1e12,
@@ -1796,7 +1797,8 @@ pub mod tests {
             let (mut ui, now) = started(vec![]);
             ui.text = text;
             for (card, problem, snapshot) in [
-                (0, text.cpu_full, Snapshot { cpu: 97.0, cpu_pressure: 60.0, ..calm() }),
+                (0, text.cpu_full, Snapshot { cpu: 97.0, cpu_pressure: 60.0, heat: 60.0, ..calm() }),
+                (0, text.cpu_hot, Snapshot { heat: 60.0, ..calm() }),
                 (1, text.memory_short, Snapshot { mem_used: 32 * GB, ..calm() }),
                 (2, text.disk_slow, Snapshot { io_pressure: 60.0, ..calm() }),
             ] {

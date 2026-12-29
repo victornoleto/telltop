@@ -11,6 +11,7 @@ pub enum State {
     Memory,
     Disk,
     Cpu,
+    Heat,
 }
 
 /// What a program can use so much of that its name explains the machine.
@@ -61,7 +62,7 @@ pub fn headline(reading: &Reading, name: impl Fn(&App) -> String, t: &Text) -> S
         State::Cpu => (t.cpu_full, most(Resource::Cpu).unwrap_or_default()),
         // Without a name when it is somebody else's, or when nothing moves at all.
         State::Disk => (t.disk_slow, most(Resource::Disk).unwrap_or(t.disk_wait.into())),
-        State::Fine => {
+        state @ (State::Fine | State::Heat) => {
             let left = fill(t.memory_left, &[&size(s.mem_total.saturating_sub(s.mem_used))]);
             let resources = [
                 ("CPU", Resource::Cpu),
@@ -73,7 +74,8 @@ pub fn headline(reading: &Reading, name: impl Fn(&App) -> String, t: &Text) -> S
                 let (name, number) = named(resource)?;
                 Some(format!(" {what}: {name}, {number}."))
             });
-            (t.fine, busy.fold(left, |said, more| said + &more))
+            let lead = if state == State::Heat { t.cpu_hot } else { t.fine };
+            (lead, busy.fold(left, |said, more| said + &more))
         }
     };
     format!("{lead}. {rest}")
@@ -92,6 +94,8 @@ pub fn state(s: &Snapshot) -> State {
         State::Disk
     } else if s.cpu >= 80.0 && s.cpu_pressure >= 25.0 {
         State::Cpu
+    } else if s.heat >= 25.0 {
+        State::Heat
     } else {
         State::Fine
     }
@@ -133,6 +137,9 @@ mod tests {
             ("programs wait for the CPU", Snapshot { cpu: 80.0, cpu_pressure: 25.0, ..free(60) }, State::Cpu),
             ("a busy CPU with room", Snapshot { cpu: 99.0, cpu_pressure: 24.9, ..free(60) }, State::Fine),
             ("a wait in one core", Snapshot { cpu: 79.9, cpu_pressure: 99.0, ..free(60) }, State::Fine),
+            ("a CPU slowed by heat", Snapshot { heat: 25.0, ..free(60) }, State::Heat),
+            ("a warm CPU", Snapshot { heat: 24.9, temp: Some(99.0), ..free(60) }, State::Fine),
+            ("full and hot", Snapshot { cpu: 99.0, cpu_pressure: 99.0, heat: 99.0, ..free(60) }, State::Cpu),
             (
                 "everything",
                 Snapshot { cpu: 99.0, cpu_pressure: 99.0, io_pressure: 99.0, mem_pressure: 99.0, ..free(3) },
@@ -214,5 +221,9 @@ mod tests {
         assert_eq!(say(Snapshot { swap_total: 0, ..free(3) }, &apps), "Low on memory. Browser uses the most, 3.0 GB.");
         let slow = Snapshot { io_pressure: 60.0, ..free(60) };
         assert_eq!(say(slow, &apps), "Slow disk. Programs are waiting for it.");
+        assert_eq!(
+            say(Snapshot { cpu: 40.0, heat: 60.0, ..free(60) }, &apps),
+            "CPU slowed by heat. 60.0 GB of memory left. CPU: Compiler, 30%."
+        );
     }
 }
