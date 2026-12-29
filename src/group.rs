@@ -158,6 +158,49 @@ impl App {
 
 const SHELLS: [&str; 6] = ["bash", "zsh", "fish", "sh", "dash", "ksh"];
 const DISPLAY_SERVERS: [&str; 2] = ["Xorg", "Xwayland"];
+/// Session managers, window managers and compositors that open programs without giving them a unit of systemd. The
+/// desktop is not one program there: each of these is one, and so is whatever it opens. Without them the session goes
+/// down, or its windows cannot be used. Names are cut at 15 characters, as the kernel does.
+pub const DESKTOPS: [&str; 37] = [
+    "xfce4-session",
+    "lxqt-session",
+    "lxsession",
+    "mate-session",
+    "cinnamon-sessio",
+    "budgie-session-",
+    "cosmic-session",
+    "icewm-session",
+    // Debian has these for whichever the user prefers.
+    "x-session-manag",
+    "x-window-manag",
+    "xfwm4",
+    "marco",
+    "metacity",
+    "cinnamon",
+    "budgie-wm",
+    "enlightenment",
+    "openbox",
+    "fluxbox",
+    "icewm",
+    "jwm",
+    "i3",
+    "bspwm",
+    "awesome",
+    "qtile",
+    "herbstluftwm",
+    "dwm",
+    "xmonad",
+    "xmonad-x86_64-l",
+    "sway",
+    "Hyprland",
+    "hyprland",
+    "labwc",
+    "river",
+    "wayfire",
+    "niri",
+    "cosmic-comp",
+    "weston",
+];
 
 pub fn group(procs: &[Proc], cgroups: &Cgroups) -> Vec<App> {
     let by_pid: HashMap<i32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
@@ -173,12 +216,12 @@ pub fn group(procs: &[Proc], cgroups: &Cgroups) -> Vec<App> {
                 break id.clone();
             }
             let parent = by_pid.get(&current.ppid).copied();
-            if let Some(id) = own_id(current, parent, &desktop) {
+            if let Some(id) = own_id(current, parent, &desktop, procs) {
                 break id;
             }
             match parent {
                 Some(parent) if !path.iter().any(|p| p.pid == parent.pid) => path.push(parent),
-                _ => break format!("program:{}", program_name(current)),
+                _ => break program_id(current, procs),
             }
         };
         for p in path {
@@ -293,7 +336,7 @@ fn uses(members: &[&Proc], cgroups: &Cgroups) -> Uses {
 }
 
 /// The app a process starts, or `None` when it belongs to whatever its parent belongs to.
-fn own_id(p: &Proc, parent: Option<&Proc>, desktop: &HashMap<&str, String>) -> Option<String> {
+fn own_id(p: &Proc, parent: Option<&Proc>, desktop: &HashMap<&str, String>, procs: &[Proc]) -> Option<String> {
     if p.pid == 2 || p.ppid == 2 {
         return Some("kernel".into());
     }
@@ -303,8 +346,9 @@ fn own_id(p: &Proc, parent: Option<&Proc>, desktop: &HashMap<&str, String>) -> O
     if let Some(unit) = system_service(&p.cgroup) {
         return Some(format!("service:{unit}"));
     }
-    if DISPLAY_SERVERS.contains(&p.comm.as_str()) || starts_in_terminal(p, parent) {
-        return Some(format!("program:{}", program_name(p)));
+    let of_a_desktop = |p: &Proc| DESKTOPS.contains(&p.comm.as_str());
+    if DISPLAY_SERVERS.contains(&p.comm.as_str()) || of_a_desktop(p) || starts_in_terminal(p, parent) {
+        return Some(program_id(p, procs));
     }
     let leaf = leaf(&p.cgroup);
     if parent.is_none_or(|parent| self::leaf(&parent.cgroup) != leaf) {
@@ -314,14 +358,28 @@ fn own_id(p: &Proc, parent: Option<&Proc>, desktop: &HashMap<&str, String>) -> O
         {
             return Some(format!("desktop:{id}"));
         }
-        if let Some(unit) = leaf.strip_suffix(".service") {
+        if let Some(unit) = leaf.strip_suffix(".service")
+            // The message bus opens programs inside its own unit.
+            && (unit != "dbus" || p.comm == "dbus-daemon")
+        {
             return Some(format!("user-service:{unit}"));
         }
     }
     match parent {
-        Some(parent) if parent.comm != "systemd" => None,
-        _ => Some(format!("program:{}", program_name(p))),
+        Some(parent) if parent.pid != 1 && parent.comm != "systemd" && !of_a_desktop(parent) => None,
+        _ => Some(program_id(p, procs)),
     }
+}
+
+/// A shell that waits for the one command it was given has the name of what it runs, taken from the process: the text of
+/// the command may have a password in it.
+fn program_id(p: &Proc, procs: &[Proc]) -> String {
+    let one_command = SHELLS.contains(&p.comm.as_str())
+        // A list or a loop runs something else each time.
+        && matches!(&p.args[..], [_, flag, command] if flag == "-c" && !command.contains([';', '&', '|', '\n']));
+    let mut children = if one_command { procs } else { &[] }.iter().filter(|child| child.ppid == p.pid);
+    let named = children.next().filter(|_| children.next().is_none()).unwrap_or(p);
+    format!("program:{}", program_name(named))
 }
 
 /// A program the user typed: it sits on a pseudo terminal, and its parent is the shell or a different terminal.
@@ -385,14 +443,17 @@ fn desktop_ids<'a>(procs: &'a [Proc], by_pid: &HashMap<i32, &'a Proc>) -> HashMa
     ids
 }
 
+/// `app[-<opened by>]-<id>-<random>.scope`, or with `@<random>.service` at the end.
 fn parse_desktop(leaf: &str) -> Option<(String, Option<i32>)> {
     let name = leaf.strip_prefix("app-")?;
-    let flatpak = name.strip_prefix("flatpak-");
-    let name = flatpak.or(name.strip_prefix("gnome-")).unwrap_or(name);
+    let (by, name) = name
+        .split_once('-')
+        .filter(|(by, _)| ["gnome", "flatpak"].contains(by) || DESKTOPS.contains(by))
+        .unwrap_or(("", name));
     if let Some(scope) = name.strip_suffix(".scope") {
-        let (id, pid) = scope.rsplit_once('-')?;
-        // Flatpak puts a random number in the place of the PID.
-        return Some((unescape(id), if flatpak.is_some() { None } else { Some(pid.parse().ok()?) }));
+        let (id, random) = scope.rsplit_once('-')?;
+        // Most put the PID of the first process there. The number of Flatpak is really a random one.
+        return Some((unescape(id), random.parse().ok().filter(|_| by != "flatpak")));
     }
     let (id, _) = name.strip_suffix(".service")?.split_once('@')?;
     Some((unescape(id), None))
@@ -600,6 +661,7 @@ mod tests {
     use super::*;
 
     const APP: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/";
+    const SESSION: &str = "/user.slice/user-1000.slice/session-3.scope";
     const PTS1: i32 = 136 << 8 | 1;
     const PTS2: i32 = 136 << 8 | 2;
     const MB: u64 = 1 << 20;
@@ -907,6 +969,121 @@ mod tests {
         ]);
         assert_eq!(app_of(&apps, 501).id, "service:gdm");
         assert_eq!(app_of(&apps, 502).id, "program:Xorg");
+    }
+
+    /// Desktops that leave systemd out of it have everything in the scope of the session, below the login screen.
+    fn light_desktop(started: Vec<Proc>) -> Vec<App> {
+        let mut procs = vec![
+            p(500, 1, "lightdm", &["/usr/sbin/lightdm"], "/system.slice/lightdm.service"),
+            p(501, 500, "lightdm", &["lightdm", "--session-child", "12", "19"], SESSION),
+        ];
+        procs.extend(started);
+        run(procs)
+    }
+    fn ids<const N: usize>(apps: &[App], pids: [i32; N]) -> [&str; N] {
+        pids.map(|pid| app_of(apps, pid).id.as_str())
+    }
+
+    #[test]
+    fn a_light_desktop_is_not_hidden_inside_the_login_manager() {
+        let plugin = "/usr/lib/xfce4/panel/wrapper-2.0";
+        let apps = light_desktop(vec![
+            p(510, 501, "xfce4-session", &["/usr/bin/xfce4-session"], SESSION),
+            p(520, 510, "xfwm4", &["/usr/bin/xfwm4"], SESSION),
+            p(530, 510, "xfce4-panel", &["/usr/bin/xfce4-panel"], SESSION),
+            p(531, 530, "panel-6-systray", &[plugin, "/usr/lib/xfce4/panel/plugins/libsystray.so", "6"], SESSION),
+            p(540, 510, "Thunar", &["/usr/bin/thunar", "--daemon"], SESSION),
+            p(550, 1, "firefox", &["/usr/lib/firefox/firefox"], SESSION),
+        ]);
+        assert_eq!(
+            ids(&apps, [501, 510, 520, 530, 531, 540, 550]),
+            [
+                "service:lightdm",
+                "program:xfce4-session",
+                "program:xfwm4",
+                "program:xfce4-panel",
+                "program:xfce4-panel",
+                "program:thunar",
+                "program:firefox"
+            ]
+        );
+    }
+
+    #[test]
+    fn what_a_window_manager_opens_is_not_a_part_of_it() {
+        // The first name is cut at 15 characters, the second keeps what it opens as its children.
+        for (comm, exe) in [("cinnamon-sessio", "cinnamon-session-binary"), ("dwm", "dwm")] {
+            let apps = light_desktop(vec![
+                p(510, 501, comm, &[&format!("/usr/bin/{exe}")], SESSION),
+                p(520, 510, "firefox", &["/usr/lib/firefox/firefox"], SESSION),
+                p(521, 520, "Web Content", &["/usr/lib/firefox/firefox", "-contentproc"], SESSION),
+            ]);
+            let manager = format!("program:{exe}");
+            assert_eq!(ids(&apps, [510, 520, 521]), [&manager, "program:firefox", "program:firefox"]);
+        }
+    }
+
+    #[test]
+    fn a_compositor_has_its_name_also_when_systemd_starts_it() {
+        let unit = "/user.slice/user-1000.slice/user@1000.service/session.slice/wayland-wm@hyprland.desktop.service";
+        let apps = run(vec![
+            p(70, 900, "Hyprland", &["/usr/bin/Hyprland"], unit),
+            p(71, 70, "waybar", &["/usr/bin/waybar"], unit),
+        ]);
+        assert_eq!(ids(&apps, [70, 71]), ["program:Hyprland", "program:waybar"]);
+    }
+
+    #[test]
+    fn a_shell_that_runs_one_command_has_the_name_of_what_runs() {
+        let shell = |pid, command: &str| p(pid, 510, "sh", &["/bin/sh", "-c", command], SESSION);
+        let apps = light_desktop(vec![
+            p(510, 501, "i3", &["i3"], SESSION),
+            shell(520, "TOKEN=abc nm-applet --indicator"),
+            p(521, 520, "nm-applet", &["nm-applet", "--indicator"], SESSION),
+            // What a loop runs changes all the time, and so would its name.
+            shell(530, "while true; do sleep 60; done"),
+            p(531, 530, "sleep", &["sleep", "60"], SESSION),
+            shell(540, "redshift | logger"),
+            p(541, 540, "redshift", &["redshift"], SESSION),
+            p(542, 540, "logger", &["logger"], SESSION),
+        ]);
+        let tray = "program:nm-applet";
+        assert_eq!(ids(&apps, [520, 521, 530, 531, 541]), [tray, tray, "program:sh", "program:sh", "program:sh"]);
+    }
+
+    #[test]
+    fn what_the_message_bus_opens_is_not_a_part_of_it() {
+        let bus = "/user.slice/user-1000.slice/user@1000.service/session.slice/dbus.service";
+        let apps = run(vec![
+            p(60, 900, "dbus-daemon", &["/usr/bin/dbus-daemon", "--session"], bus),
+            p(61, 900, "nautilus", &["/usr/bin/nautilus", "--gapplication-service"], bus),
+            p(62, 61, "thumbnailer", &["/usr/bin/thumbnailer"], bus),
+        ]);
+        assert_eq!(ids(&apps, [60, 61, 62]), ["user-service:dbus", "program:nautilus", "program:nautilus"]);
+    }
+
+    #[test]
+    fn a_system_without_systemd_does_not_have_everything_in_one_program() {
+        let init = p(1, 0, "init", &["/sbin/init"], "/");
+        let apps = group(
+            &[init, p(60, 1, "sshd", &["/usr/sbin/sshd"], "/"), p(61, 1, "firefox", &["/usr/bin/firefox"], "/1")],
+            &Cgroups::default(),
+        );
+        assert_eq!(ids(&apps, [1, 60, 61]), ["program:init", "program:sshd", "program:firefox"]);
+    }
+
+    #[test]
+    fn the_name_of_the_desktop_is_not_a_part_of_the_name_of_an_app() {
+        // uwsm: `app-<desktop>-<app>-<random>.scope`, and the same with `@` for a service.
+        for unit in [
+            "app-Hyprland-org.example.Editor-1f0c22d8.scope",
+            "app-sway-org.example.Editor-12345678.scope",
+            "app-Hyprland-org.example.Editor@1f0c22d8.service",
+            "app-org.example.Editor-1f0c22d8.scope",
+        ] {
+            let apps = run(vec![p(70, 900, "editor", &["/usr/bin/editor"], &format!("{APP}{unit}"))]);
+            assert_eq!(app_of(&apps, 70).id, "desktop:org.example.Editor", "{unit}");
+        }
     }
 
     #[test]
