@@ -17,6 +17,21 @@ It downloads the latest release, checks it and puts one file in `~/.local/bin`, 
 [updates itself](#updates), if you want. It works on any Linux with cgroup v2, which is every current distribution with
 systemd, on x86_64 and ARM64. What each version brought is in the [changelog](CHANGELOG.md).
 
+There is a package for some distributions too. On ARM64, write `aarch64` where these say `x86_64`:
+
+```sh
+# Debian, Ubuntu and what is based on them
+curl -fLO https://github.com/victornoleto/telltop/releases/latest/download/telltop-linux-x86_64.deb
+sudo apt install ./telltop-linux-x86_64.deb
+
+# Fedora
+sudo dnf install https://github.com/victornoleto/telltop/releases/latest/download/telltop-linux-x86_64.rpm
+
+# Arch Linux and what is based on it
+curl -fLO https://github.com/victornoleto/telltop/releases/latest/download/telltop-linux-x86_64.pkg.tar.zst
+sudo pacman -U telltop-linux-x86_64.pkg.tar.zst
+```
+
 With Rust 1.94 or newer you can build it instead:
 
 ```sh
@@ -115,7 +130,7 @@ To look at any other time, press `u` in the options or run `telltop --update`. T
 versions by itself, or never look.
 
 A telltop that came from `cargo` or from a package does not touch its own file. It tells you about the new version, and
-what to do.
+the commands that [installed it](#install) also update it.
 
 ## Configuration
 
@@ -218,6 +233,9 @@ that you have. As with any page you open, GitHub sees the address you come from.
 rm ~/.local/bin/telltop
 rm -r ~/.config/telltop ~/.cache/telltop
 ```
+
+If it came from a package, the first line is `sudo apt remove telltop`, `sudo dnf remove telltop` or
+`sudo pacman -R telltop` instead, and `cargo uninstall telltop` if it came from `cargo`.
 
 ## Contributing
 

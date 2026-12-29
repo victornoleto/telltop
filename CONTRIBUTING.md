@@ -107,7 +107,8 @@ stays on one line, however long, because the page of the version keeps the line 
 
 For a release, `Unreleased` becomes a number and a date, `Cargo.toml` gets the same number, and `main` gets the tag, for
 example `v0.4.0`. The workflow then builds the files, makes the page of the version from its part of the changelog and
-sends the version to [crates.io](https://crates.io/crates/telltop).
+sends the version to [crates.io](https://crates.io/crates/telltop). `docs/packages.sh` makes the packages. It takes any
+build of telltop and no root, so you can try it with `target/debug/telltop`.
 
 ## Models
 

@@ -7,6 +7,7 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 ### Added
 
 - **Tells you about a new version, and updates itself.** Once a day, on opening, it asks GitHub which version is the newest. `Enter` installs it, and then opens it again. The options can make it install by itself or never look, and `telltop --update` does it from the command line. With `cargo` or a package it tells you what to do instead. ([#5](https://github.com/victornoleto/telltop/issues/5))
+- **Packages.** Every version comes with a `.deb` for Debian and Ubuntu, a `.rpm` for Fedora and a package for Arch Linux, on x86_64 and ARM64.
 - **Light desktops, program by program.** With Xfce, LXQt, LXDE, MATE, Cinnamon, Sway, i3 and others, the panel, the window manager and whatever you opened were counted as one program, the login screen or the session. Each has its own row now.
 - **More than 130 more programs explained without AI.** The parts of these desktops, and what people add to them: panels, docks, notifications, launchers, wallpapers and screen locks.
 

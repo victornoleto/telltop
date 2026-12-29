@@ -15,5 +15,11 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: shellcheck install.sh docs/*.sh
+      - name: The packages of a release can be made and installed
+        run: |
+          cargo build --locked
+          docs/packages.sh target/debug/telltop .
+          sudo apt-get install -y ./telltop-linux-x86_64.deb
+          /usr/bin/telltop --version
       - name: The version in Cargo.toml has to be in the changelog
         run: docs/notes.sh "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
