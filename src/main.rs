@@ -422,8 +422,9 @@ fn once(setup: &Setup) {
     _ = writeln!(out, "{said}\n");
     let Reading { apps, snapshot } = reading;
     let gb = |bytes: u64| format!("{:.1}", bytes as f64 / (1u64 << 30) as f64);
-    let memory = fill(text.memory_of, &[&gb(snapshot.mem_used), &gb(snapshot.mem_total)]);
-    _ = writeln!(out, "CPU {:.1}%  {memory}  {}\n", snapshot.cpu, ui::processes(snapshot.procs.len(), text));
+    let memory = fill(text.of_gb, &[&gb(snapshot.mem_used), &gb(snapshot.mem_total)]);
+    let processes = ui::processes(snapshot.procs.len(), text);
+    _ = writeln!(out, "CPU {:.1}%  {} {memory}  {processes}\n", snapshot.cpu, text.memory);
     _ = writeln!(out, "{:<28} {:>9} {:>6} {:>5}  {}", text.app, text.memory, "CPU", "PROCS", text.what);
     for app in &apps {
         let label = &labels[&app.id];

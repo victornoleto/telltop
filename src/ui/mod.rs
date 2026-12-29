@@ -1027,43 +1027,42 @@ pub mod tests {
         assert_eq!(wrap("It has 3 processes", 9), ["It has 3", "processes"]);
     }
 
+    /// The meters with this name: how many blocks are full, and the percentage beside them.
+    fn meters_of(text: &str, name: &str) -> Vec<(usize, String)> {
+        let cells = text.lines().flat_map(|line| line.split('│'));
+        let meters = cells.filter_map(|cell| cell.strip_prefix(&format!(" {name} "))?.split_once('%'));
+        let meters = meters.map(|(meter, _)| meter.rsplit_once([' ', '·', '■']).unwrap());
+        meters.map(|(blocks, percent)| (blocks.matches('■').count(), format!("{percent}%"))).collect()
+    }
+
     #[test]
     fn without_room_for_its_own_the_graphics_card_is_a_guest_of_the_other_cards() {
         let (mut ui, now) = started(vec![]);
-        let mut show = |cpu: f64, temp: Option<f64>, gpu: Option<f64>, gpu_mem: Option<(u64, u64)>, width: u16| {
-            let mut snapshot = reading(vec![]).snapshot.clone();
-            (snapshot.cpu, snapshot.temp, snapshot.gpu, snapshot.gpu_mem) = (cpu, temp, gpu, gpu_mem);
+        let mut show = |temps: [Option<f64>; 2], gpu: Option<f64>, gpu_mem: Option<(u64, u64)>, width: u16| {
+            let [temp, gpu_temp] = temps;
+            let snapshot = Snapshot { cpu: 39.0, temp, gpu, gpu_temp, gpu_mem, ..reading(vec![]).snapshot.clone() };
             ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
             screen(&mut ui, width, 16)
         };
-        let title = |text: String| {
-            let line = text.lines().next().unwrap().trim_start_matches('"').to_string();
-            line.split('╮').next().unwrap().trim_matches(['╭', '─']).to_string()
-        };
-        assert_eq!(title(show(39.0, Some(58.0), Some(13.0), None, 100)), " CPU 39%  58°C  GPU 13% ");
-        assert_eq!(title(show(39.0, Some(58.0), None, None, 100)), " CPU 39%  58°C ");
-        assert_eq!(title(show(39.0, None, Some(0.0), None, 100)), " CPU 39%  GPU 0% ");
-        assert_eq!(title(show(39.0, Some(58.0), Some(13.0), None, 60)), " CPU 39% 58°C GPU 13% ", "no room for more");
-        assert_eq!(
-            title(show(100.0, Some(98.0), Some(100.0), None, 60)),
-            " CPU 100%  GPU 100% ",
-            "the use matters most"
-        );
-        assert_eq!(title(show(100.0, Some(98.0), None, None, 60)), " CPU 100%  98°C ");
-        let hot = |width: u16| {
-            let mut ui = started(vec![]).0;
-            let snapshot = Snapshot { gpu: Some(13.0), gpu_temp: Some(50.0), ..reading(vec![]).snapshot.clone() };
-            ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
-            title(screen(&mut ui, width, 16))
-        };
-        assert_eq!(hot(100), " CPU 12%  58°C  GPU 13%  50°C ");
-        assert_eq!(hot(60), " CPU 12% 58°C GPU 13% ", "its temperature is the first to go");
+        let mut title = |temps, width| borders(&show(temps, Some(13.0), None, width), ABOVE)[0].clone();
+        for width in [60, 80, 109] {
+            assert_eq!(title([Some(58.0), Some(50.0)], width), " CPU  58°C  GPU  50°C ");
+            assert_eq!(title([Some(58.0), None], width), " CPU  58°C ", "its meter has its name");
+            assert_eq!(title([None, Some(50.0)], width), " CPU  GPU  50°C ");
+            assert_eq!(title([None, None], width), " CPU ");
+        }
+        assert_eq!(title([Some(98.0), Some(101.0)], 60), " CPU 98°C GPU 101°C ", "closer before any of it goes");
+
         for width in [60, 100, 109] {
-            let bars = |text: &str| text.lines().filter(|line| line.contains("│ GPU ") && line.contains("■")).count();
-            assert_eq!(bars(&show(9.0, None, Some(13.0), None, width)), 0, "it shares the RAM, which has its bar");
-            let text = show(9.0, None, Some(13.0), Some((2 * GB, 8 * GB)), width);
-            assert_eq!(bars(&text), 1, "{text}");
-            assert!(text.lines().any(|line| line.contains("│ GPU ") && line.contains(" 25% ")), "{text}");
+            let text = show([None, None], Some(13.0), None, width);
+            assert_eq!(meters_of(&text, "CPU")[0].1, "39%", "{text}");
+            assert_eq!(meters_of(&text, "GPU").len(), 1, "it shares the RAM, which has its meter:\n{text}");
+            assert_eq!(meters_of(&text, "GPU")[0].1, "13%");
+            let text = show([None, None], Some(13.0), Some((2 * GB, 8 * GB)), width);
+            let shares: Vec<String> = meters_of(&text, "GPU").into_iter().map(|meter| meter.1).collect();
+            assert_eq!(shares, ["13%", "25%"], "beside the CPU, and beside the RAM:\n{text}");
+            let text = show([None, None], None, None, width);
+            assert_eq!((meters_of(&text, "CPU").len(), meters_of(&text, "Used").len()), (0, 2), "{text}");
         }
     }
 
@@ -1077,18 +1076,46 @@ pub mod tests {
             ui.update(Arc::new(Reading { snapshot, apps: vec![game] }), now);
             screen(&mut ui, width, 16)
         };
+        let shares = |text: &str, name: &str| meters_of(text, name).into_iter().map(|m| m.1).collect::<Vec<_>>();
         for width in [110, 160, 200] {
             let text = show(Some(80.0), Some((2 * GB, 8 * GB)), width);
             let titles = borders(&text, ABOVE);
-            assert_eq!(titles[..2], [" CPU 12%  58°C ", " GPU 80%  71°C "], "{width}");
+            assert_eq!(titles[..2], [" CPU  58°C ", " GPU  71°C "], "{width}");
             assert_eq!(borders(&text, BELOW)[..2], ["", " Game 60% "], "{width}");
-            let bar = |label: &str| text.lines().any(|line| line.contains(label) && line.contains(" 25% │"));
-            assert!(bar("│ Memory ■") && !bar("│ GPU "), "its memory is on its own card:\n{text}");
+            assert_eq!(shares(&text, "Used"), ["12%", "80%", "34%"], "CPU, graphics card and RAM:\n{text}");
+            assert_eq!(shares(&text, "Memory"), ["25%"], "its memory is on its own card:\n{text}");
+            assert!(shares(&text, "GPU").is_empty());
             assert_eq!(titles.len(), 4);
         }
-        assert!(!show(Some(80.0), None, 160).contains("│ Memory ■"), "it shares the RAM, which has its card");
+        assert!(shares(&show(Some(80.0), None, 160), "Memory").is_empty(), "it shares the RAM, which has its card");
         assert_eq!(borders(&show(None, None, 160), ABOVE).len(), 3, "there is none");
         assert_eq!(borders(&show(Some(80.0), None, 109), ABOVE).len(), 3, "there is no room");
+    }
+
+    #[test]
+    fn a_card_has_its_name_and_its_heat_on_top_and_each_percentage_beside_its_meter() {
+        for text in Text::ALL {
+            let (mut ui, now) = started(vec![]);
+            ui.text = text;
+            let (gpu, gpu_temp, gpu_mem) = (Some(100.0), Some(71.0), Some((8 * GB, 8 * GB)));
+            let disk_temp = Some(45.0);
+            let calm = reading(vec![]).snapshot.clone();
+            let snapshot = Snapshot { cpu: 100.0, mem_used: 32 * GB, gpu, gpu_temp, gpu_mem, disk_temp, ..calm };
+            ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
+            for (width, height) in [(60, 16), (80, 24), (100, 30), (110, 30), (120, 40), (160, 45), (240, 60)] {
+                let drawn = screen(&mut ui, width, height);
+                let titles = borders(&drawn, ABOVE);
+                let (ours, [memory, disk]) = titles.split_last_chunk().unwrap();
+                assert_eq!(*memory, format!(" {} ", text.memory), "{width}");
+                let long = format!(" {}  45°C ", text.disk_and_net);
+                assert!(*disk == long || *disk == format!(" {}  45°C ", text.disk), "{width}: {disk}");
+                let wanted: &[&str] =
+                    if width < 110 { &[" CPU  58°C  GPU  71°C "] } else { &[" CPU  58°C ", " GPU  71°C "] };
+                assert_eq!(ours, wanted, "{width}");
+                let first = meters_of(&drawn, if width < 110 { "CPU" } else { text.used })[0].clone();
+                assert!(first.0 > 3 && first.1 == "100%", "{width}: {first:?}\n{drawn}");
+            }
+        }
     }
 
     #[test]
@@ -1103,6 +1130,23 @@ pub mod tests {
             }
         }
         assert!(screen(&mut ui, 110, 40).contains("Threads ▁"), "one bar for each where there is no room");
+    }
+
+    #[test]
+    fn a_small_screen_hides_no_busy_thread() {
+        let (mut ui, now) = started(vec![]);
+        for (threads, gpu) in [(12, None), (16, Some(13.0)), (64, Some(13.0)), (256, None)] {
+            for busy in [0, threads / 2, threads - 1] {
+                let mut cores = vec![0.0; threads];
+                cores[busy] = 100.0;
+                let snapshot = Snapshot { cores, gpu, ..reading(vec![]).snapshot.clone() };
+                ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
+                for width in [60, 80, 100] {
+                    let text = screen(&mut ui, width, 16);
+                    assert_eq!(text.matches('█').count(), 1, "{busy} of {threads}, {width}:\n{text}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1802,17 +1846,13 @@ pub mod tests {
 
     #[test]
     fn the_memory_says_how_much_there_is_in_any_width_and_language() {
-        for (language, exact, whole, short) in [
-            ("en", " Memory 11.6 of 32.0 GB ", " Memory 12 of 32 GB ", " Memory 12/32 "),
-            ("pt-BR", " Memória 11.6 de 32.0 GB ", " Memória 12 de 32 GB ", " Memória 12/32 "),
-            ("es", " Memoria 11.6 de 32.0 GB ", " Memoria 12 de 32 GB ", " Memoria 12/32 "),
-        ] {
+        for (language, wanted) in [("en", " 12 of 32 GB "), ("pt-BR", " 12 de 32 GB "), ("es", " 12 de 32 GB ")] {
             let (mut ui, now) = started(vec![]);
             ui.text = Text::of(language);
             let snapshot = Snapshot { mem_used: 116 * GB / 10, ..reading(vec![]).snapshot.clone() };
             ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
-            for (width, wanted) in [(60, short), (80, whole), (120, exact)] {
-                assert_eq!(borders(&screen(&mut ui, width, 16), ABOVE)[1], wanted, "{width}");
+            for width in [60, 80, 120, 200] {
+                assert_eq!(borders(&screen(&mut ui, width, 16), BELOW)[1], wanted, "{width}");
             }
         }
     }
@@ -1821,8 +1861,8 @@ pub mod tests {
     fn a_calm_machine_says_nothing_but_its_numbers() {
         let (mut ui, _) = started(vec![app("program:a", 4000, 12.0)]);
         let text = screen(&mut ui, 100, 24);
-        assert!(text.starts_with("\"╭ CPU 12%  58°C ─"), "the cards open the screen:\n{text}");
-        assert_eq!(borders(&text, BELOW), ["", "", " Net ↓0.0 ↑0.0 MB/s "]);
+        assert!(text.starts_with("\"╭ CPU  58°C ─"), "the cards open the screen:\n{text}");
+        assert_eq!(borders(&text, BELOW), ["", " 11 of 32 GB ", " Net ↓0.0 ↑0.0 MB/s "]);
     }
 
     #[test]
@@ -1858,6 +1898,8 @@ pub mod tests {
         let mut memory = |width| borders(&screen(&mut ui, width, 16), BELOW)[1].clone();
         assert_eq!(memory(160), " Low on memory  Web Browser 4.2 GB ");
         assert_eq!(memory(100), " Low on memory ", "a name shows whole or not at all");
+        assert!(memory(240).starts_with(" Low on memory  Web Browser 4.2 GB ─"), "{}", memory(240));
+        assert!(memory(240).ends_with("─ 32 of 32 GB "), "the total only takes what the others leave");
 
         let mut terminal = Terminal::new(TestBackend::new(160, 16)).unwrap();
         terminal.draw(|frame| draw(frame, &mut ui, &Theme::exact("telltop"))).unwrap();
@@ -1909,16 +1951,20 @@ pub mod tests {
         };
 
         let text = show(busy(), apps(1.0), 100);
-        assert_eq!(borders(&text, BELOW), [" Compiler 30%  GPU: Game 60% ", "", " Net ↓4 ↑1  Browser "]);
+        assert_eq!(borders(&text, BELOW), [" Compiler 30%  GPU: Game 60% ", " 11 of 32 GB ", " Net ↓4 ↑1  Browser "]);
         assert_eq!(speeds(&text), "↑10 ↓50  Backup tool", "the name says more than the decimals");
         let text = show(busy(), apps(1.0), 60);
-        assert_eq!(borders(&text, BELOW), [" Compiler 30% ", "", " Net ↓4.0 ↑1.0 "], "only what fits whole");
+        assert_eq!(
+            borders(&text, BELOW),
+            [" Compiler 30% ", " 11 of 32 GB ", " Net ↓4.0 ↑1.0 "],
+            "only what fits whole"
+        );
         assert_eq!(speeds(&text), "↑10.0 ↓50.0");
         let text = show(busy(), apps(0.4), 100);
-        assert_eq!(borders(&text, BELOW), ["", "", " Net ↓4.0 ↑1.0 MB/s "], "none of them is half of it");
+        assert_eq!(borders(&text, BELOW), ["", " 11 of 32 GB ", " Net ↓4.0 ↑1.0 MB/s "], "none of them is half of it");
         assert_eq!(speeds(&text), "↑ 10.0  ↓ 50.0 MB/s");
         let text = show(calm(), apps(1.0), 100);
-        assert_eq!(borders(&text, BELOW), ["", "", " Net ↓0.0 ↑0.0 MB/s "], "nothing is busy");
+        assert_eq!(borders(&text, BELOW), ["", " 11 of 32 GB ", " Net ↓0.0 ↑0.0 MB/s "], "nothing is busy");
     }
 
     #[test]

@@ -4,6 +4,21 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- **Light desktops, program by program.** With Xfce, LXQt, LXDE, MATE, Cinnamon, Sway, i3 and others, the panel, the window manager and whatever you opened were counted as one program, the login screen or the session. Each has its own row now.
+- **More than 130 more programs explained without AI.** The parts of these desktops, and what people add to them: panels, docks, notifications, launchers, wallpapers and screen locks.
+
+### Changed
+
+- **The four cards read the same way.** The title is the name and how hot it is, and each percentage stands beside its own bar. How many GB of memory there are is now on the lower border.
+
+### Fixed
+
+- Closing what a light desktop was started by would have ended the session, and nothing said so. telltop refuses it now, as it does for the larger ones.
+- What the message bus starts, such as the GNOME file manager, no longer counts as part of `D-Bus`.
+- On a small terminal, a computer with many threads could have a busy one that did not show.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

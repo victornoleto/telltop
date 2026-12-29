@@ -48,21 +48,26 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
 
 ## Layout
 
-- Cards on top: CPU, graphics card, memory, disk and network. A history graph takes whatever height is left, so no card
-  has a hole.
-- The graphics card needs 110 columns for a card of its own. With less, it is a guest in two places: a number in the title
-  of the CPU and a meter below the swap. On a machine without one neither shows.
+- Cards on top: CPU, graphics card, memory, disk and network. All of them read the same way: the title is the name and how
+  hot it is, and each percentage ends its own meter. A title has no other number, because one without a meter would be read
+  with the meter below it.
+- The graph takes whatever height is left, so no card has a hole. It is the first meter over time. The disk is the
+  exception: its meters say how full it is, and its graph how fast, with the number in the middle.
+- The graphics card needs 110 columns for a card of its own. With less, it is a guest in two places: a meter below the one
+  of the CPU and one below the swap. On a machine without one neither shows.
 - A problem is a few words on the lower border of its card, as in `Low on memory`, and the whole border lights up. There is
   one at a time, the worst first: memory, disk, CPU, heat. A full swap or a busy CPU is not a problem while no program waits
   for it, and heat is one when it slows the CPU down for a quarter of the time. After the problem comes the program that
   uses the most.
 - Without a problem, a card names who keeps it busy. Busy is a quarter of the CPU or of the graphics card, 10 MB/s of a
   disk and 1 MB/s of the network. A program is named when it is at least half of that.
-- How hot something is stands in the title of its card, in the colour of its place between 30 and 100 °C.
+- How hot something is has the colour of its place between 30 and 100 °C.
+- How many GB of memory there are is on the right of its lower border, in the room that a problem and a name leave.
 - The battery shows while the machine runs on it, on the right of the lower border of the CPU, and stands out from 15%
   down. Nobody can tell the time left to the minute, so it is in steps of 10, or of 5 in the last hour.
 - Nothing on a card is cut. What has no room is left out whole: decimals first, then the name, the problem never. The
-  battery gives way only to a problem, its time first.
+  battery gives way only to a problem, its time first. With more threads than places, neighbours share a bar, and the
+  busiest of them shows.
 - Apps below, full width. From 150 columns on, the detail of the selected program sits beside the list.
 - With the detail beside it, the list has 34 columns for an explanation. After it, dimmed, comes one remark, the first of
   these that holds: `unused for 5h`, `43% in swap`, or the part or folder with at least 40% of the memory.

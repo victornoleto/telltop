@@ -149,8 +149,16 @@ fn meter_line(label: &str, label_width: usize, percent: f64, width: usize, tone:
     Line::from(spans)
 }
 
-/// Meters, with the history in whatever height is left.
-fn meters(frame: &mut Frame, area: Rect, lines: Vec<Line>, history: &VecDeque<f64>, tone: Tone, theme: &Theme) {
+fn percent(used: u64, total: u64) -> f64 {
+    100.0 * used as f64 / total.max(1) as f64
+}
+
+/// A meter for each of these, and in whatever height is left the history of the first.
+fn meters(frame: &mut Frame, area: Rect, shares: &[(&str, f64)], history: &VecDeque<f64>, tone: Tone, theme: &Theme) {
+    let label = shares.iter().map(|(name, _)| name.chars().count()).max().unwrap_or(0);
+    let lines =
+        shares.iter().map(|(name, percent)| meter_line(name, label, *percent, area.width as usize, tone, theme));
+    let lines: Vec<Line> = lines.collect();
     let [top, bottom] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Fill(1)]).areas(area);
     frame.render_widget(Paragraph::new(lines), top);
     frame.render_widget(Paragraph::new(plot(history.iter(), 100.0, bottom, tone, theme)), bottom);
@@ -186,9 +194,10 @@ fn spark(values: &VecDeque<f64>, max: f64, width: usize, theme: &Theme) -> Vec<S
         .collect()
 }
 
-/// `CPU 34%`
-fn in_use(what: &str, percent: f64, theme: &Theme) -> Span<'static> {
-    Span::styled(format!("{what} {percent:.0}%"), theme.title())
+/// `CPU  58°C`: the name of a card, and how hot it is.
+fn title(name: &'static str, temp: Option<f64>, tone: Tone, theme: &Theme) -> Vec<Span<'static>> {
+    let temp = temp.map(|temp| degrees(temp, tone, theme));
+    Vec::from_iter([Span::styled(name, theme.title())].into_iter().chain(temp))
 }
 
 /// From a cool idle to where processors slow themselves down.
@@ -209,13 +218,11 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: boo
     let s = &ui.reading.snapshot;
     let room = area.width as usize - 2;
     let guest = s.gpu.filter(|_| with_gpu);
-    let title = |temp: Option<f64>, gpu_temp: Option<f64>, gap| {
-        let [temp, gpu_temp] = [temp, gpu_temp].map(|temp| Some(degrees(temp?, Tone::Cpu, theme)));
-        let guest = guest.map(|gpu| [Some(in_use("GPU", gpu, theme)), gpu_temp]).unwrap_or_default();
-        joined([Some(in_use("CPU", s.cpu, theme)), temp].into_iter().chain(guest).flatten(), gap)
-    };
-    let titles =
-        [title(s.temp, s.gpu_temp, "  "), title(s.temp, None, "  "), title(s.temp, None, " "), title(None, None, "  ")];
+    // A guest is named with its heat. Without one, its meter has the name.
+    let heat = guest.and(s.gpu_temp).map(|temp| title("GPU", Some(temp), Tone::Cpu, theme));
+    let own = title("CPU", s.temp, Tone::Cpu, theme);
+    let all: Vec<Span> = own.iter().cloned().chain(heat.into_iter().flatten()).collect();
+    let titles = [joined(all.clone(), "  "), joined(all, " "), joined(own, "  ")];
     let gpu = user(Resource::Gpu, ui, theme).filter(|_| with_gpu);
     let gpu = gpu.map(|user| Span::styled(format!("GPU: {}", user.content), user.style));
     let full = problem(State::Cpu, ui.text.cpu_full, ui, theme);
@@ -230,8 +237,12 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: boo
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
 
-    // Numbered histories when they fit beside the graph, one bar per thread otherwise.
+    let shares = match guest {
+        Some(gpu) => vec![("CPU", s.cpu), ("GPU", gpu)],
+        None => vec![(ui.text.used, s.cpu)],
+    };
     let rows = inner.height as usize;
+    // Numbered histories when they fit beside the graph, bars below it otherwise.
     let columns = s.cores.len().div_ceil(rows.max(1));
     let cell = [20, 18, 15].into_iter().find(|cell| columns * cell <= inner.width as usize * 65 / 100);
     if let Some(cell) = cell {
@@ -249,79 +260,69 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: boo
                 }))
             })
             .collect();
-        frame.render_widget(Paragraph::new(plot(ui.history.cpu.iter(), 100.0, left, Tone::Cpu, theme)), left);
+        meters(frame, left, &shares, &ui.history.cpu, Tone::Cpu, theme);
         frame.render_widget(Paragraph::new(lines), right);
     } else {
-        let bar = |percent: &f64| {
+        let bar = |percent: f64| {
             let bar = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][(percent / 12.6) as usize % 8];
             Span::styled(bar, theme.number(Tone::Cpu, percent / 100.0))
         };
         let label = ui.text.threads;
         let width = (inner.width as usize).saturating_sub(8).max(1);
-        let lines: Vec<Line> = s
-            .cores
+        // The graph keeps a row. With more threads than places, neighbours share a bar, and the busiest one shows.
+        let most = (rows / 2).min(rows.saturating_sub(shares.len() + 1)).max(1);
+        let together = s.cores.len().div_ceil(width * most).max(1);
+        let bars: Vec<f64> = s.cores.chunks(together).map(|cores| cores.iter().copied().fold(0.0, f64::max)).collect();
+        let lines: Vec<Line> = bars
             .chunks(width)
-            .take(rows / 2)
             .enumerate()
-            .map(|(i, cores)| {
+            .map(|(i, bars)| {
                 let label = Span::raw(format!("{:8}", if i == 0 { label } else { "" }));
-                Line::from_iter(std::iter::once(label).chain(cores.iter().map(bar)))
+                Line::from_iter(std::iter::once(label).chain(bars.iter().copied().map(bar)))
             })
             .collect();
         let [top, bottom] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(lines.len() as u16)]).areas(inner);
-        frame.render_widget(Paragraph::new(plot(ui.history.cpu.iter(), 100.0, top, Tone::Cpu, theme)), top);
+        meters(frame, top, &shares, &ui.history.cpu, Tone::Cpu, theme);
         frame.render_widget(Paragraph::new(lines), bottom);
     }
 }
 
-/// Like the one of the CPU, with a meter for the memory of its own.
 fn gpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let s = &ui.reading.snapshot;
     let room = area.width as usize - 2;
-    let temp = s.gpu_temp.map(|temp| degrees(temp, Tone::Cpu, theme));
-    let title = joined([in_use("GPU", s.gpu.unwrap_or(0.0), theme)].into_iter().chain(temp), "  ");
+    let title = joined(title("GPU", s.gpu_temp, Tone::Cpu, theme), "  ");
     let below = user(Resource::Gpu, ui, theme).map(Line::from);
     let block = card(on_border([title], room), theme.border(Tone::Cpu)).title_bottom(on_border(below, room));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
-    let label = ui.text.memory;
-    let memory = s.gpu_mem.map(|(used, total)| {
-        let percent = 100.0 * used as f64 / total.max(1) as f64;
-        meter_line(label, label.chars().count(), percent, inner.width as usize, Tone::Cpu, theme)
-    });
-    meters(frame, inner, Vec::from_iter(memory), &ui.history.gpu, Tone::Cpu, theme);
+    let mut shares = vec![(ui.text.used, s.gpu.unwrap_or(0.0))];
+    shares.extend(s.gpu_mem.map(|(used, total)| (ui.text.memory, percent(used, total))));
+    meters(frame, inner, &shares, &ui.history.gpu, Tone::Cpu, theme);
 }
 
 fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: bool) {
     let s = &ui.reading.snapshot;
     let t = ui.text;
     let room = area.width as usize - 2;
-    let gb = |digits: usize| [s.mem_used, s.mem_total].map(|n| format!("{:.digits$}", n as f64 / (1u64 << 30) as f64));
-    let ([used, total], [about, all]) = (gb(1), gb(0));
-    let titles = [
-        fill(t.memory_of, &[&used, &total]),
-        fill(t.memory_of, &[&about, &all]),
-        format!("{} {about}/{all}", t.memory),
-        t.memory.into(),
-    ];
+    let title = joined(title(t.memory, None, Tone::Memory, theme), "  ");
     let short = problem(State::Memory, t.memory_short, ui, theme);
     let border = border(&short, Tone::Memory, theme);
     let below = [short, user(Resource::Memory, ui, theme)].into_iter().flatten().collect();
-    let title = on_border(titles.map(|title| Line::styled(title, theme.title())), room);
-    let block = card(title, border).title_bottom(on_border(fewer_and_fewer(below), room));
+    let below = on_border(fewer_and_fewer(below), room);
+    let gb = |bytes: u64| format!("{:.0}", bytes as f64 / (1u64 << 30) as f64);
+    let amount = Line::styled(fill(t.of_gb, &[&gb(s.mem_used), &gb(s.mem_total)]), theme.text());
+    // In what the others leave.
+    let amount = on_border([amount], room - below.width()).right_aligned();
+    let block = card(on_border([title], room), border).title_bottom(below).title_bottom(amount);
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
-    let percent = |used: u64, total: u64| 100.0 * used as f64 / total.max(1) as f64;
-    let width = inner.width as usize;
-    let mut lines = vec![meter_line(t.used, 4, percent(s.mem_used, s.mem_total), width, Tone::Memory, theme)];
+    let mut shares = vec![(t.used, percent(s.mem_used, s.mem_total))];
     if s.swap_total > 0 {
-        lines.push(meter_line(t.swap, 4, percent(s.swap_used, s.swap_total), width, Tone::Memory, theme));
+        shares.push((t.swap, percent(s.swap_used, s.swap_total)));
     }
-    if let Some((used, total)) = s.gpu_mem.filter(|_| with_gpu) {
-        lines.push(meter_line("GPU", 4, percent(used, total), width, Tone::Memory, theme));
-    }
-    meters(frame, inner, lines, &ui.history.mem, Tone::Memory, theme);
+    shares.extend(s.gpu_mem.filter(|_| with_gpu).map(|(used, total)| ("GPU", percent(used, total))));
+    meters(frame, inner, &shares, &ui.history.mem, Tone::Memory, theme);
 }
 
 /// Two speeds in less and less room: `2.8` with `0.2 MB/s`, then without the unit, then without decimals.
@@ -353,10 +354,7 @@ fn disk_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let t = ui.text;
     let s = &ui.reading.snapshot;
     let room = area.width as usize - 2;
-    let temp = s.disk_temp.map(|temp| degrees(temp, Tone::Disk, theme));
-    let names = [t.disk_and_net, t.disk].map(|name| Span::styled(name, theme.title()));
-    let warm = names.clone().map(|name| joined([name].into_iter().chain(temp.clone()), "  "));
-    let titles = warm.into_iter().chain(names.map(Line::from));
+    let titles = [t.disk_and_net, t.disk].map(|name| joined(title(name, s.disk_temp, Tone::Disk, theme), "  "));
     let net = speeds(s.net_in, s.net_out).map(|[received, sent]| format!("{} ↓{received} ↑{sent}", t.net));
     let slow = problem(State::Disk, t.disk_slow, ui, theme);
     let border = border(&slow, Tone::Disk, theme);
@@ -368,7 +366,6 @@ fn disk_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     // Room for the speeds, with a row of graph above and below.
     let shown = s.disks.iter().take((inner.height as usize).saturating_sub(3).max(1));
     let label = shown.clone().map(|d| d.mount.len()).max().unwrap_or(1).min(width / 3);
-    let percent = |used: u64, total: u64| 100.0 * used as f64 / total.max(1) as f64;
     let mut lines: Vec<Line> =
         shown.map(|d| meter_line(&d.mount, label, percent(d.used, d.total), width, Tone::Disk, theme)).collect();
 

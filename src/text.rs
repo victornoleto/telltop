@@ -23,7 +23,7 @@ pub struct Text {
     // Cards.
     pub threads: &'static str,
     pub battery: &'static str,
-    pub memory_of: &'static str,
+    pub of_gb: &'static str,
     pub used: &'static str,
     pub swap: &'static str,
     pub disk: &'static str,
@@ -254,7 +254,7 @@ static EN: Text = Text {
 
     threads: "Threads",
     battery: "Battery",
-    memory_of: "Memory {} of {} GB",
+    of_gb: "{} of {} GB",
     used: "Used",
     swap: "Swap",
     disk: "Disk",
@@ -450,7 +450,7 @@ static PT_BR: Text = Text {
 
     threads: "Threads",
     battery: "Bateria",
-    memory_of: "Memória {} de {} GB",
+    of_gb: "{} de {} GB",
     used: "Uso",
     swap: "Swap",
     disk: "Disco",
@@ -646,7 +646,7 @@ static ES: Text = Text {
 
     threads: "Hilos",
     battery: "Batería",
-    memory_of: "Memoria {} de {} GB",
+    of_gb: "{} de {} GB",
     used: "Uso",
     swap: "Swap",
     disk: "Disco",
