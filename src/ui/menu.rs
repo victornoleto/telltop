@@ -6,7 +6,7 @@ use crate::config::{self, Ai, Config, Provider};
 use crate::text::{Text, fill};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Clear;
 
@@ -122,9 +122,6 @@ fn put(frame: &mut Frame, x: u16, y: u16, text: &str, style: impl Fn(char) -> St
 
 /// Returns where each item is, for the mouse.
 pub fn menu(frame: &mut Frame, area: Rect, picked: usize, text: &Text, theme: &Theme) -> Vec<Rect> {
-    // The screen behind stays in place, faded.
-    let faded = theme.frame().remove_modifier(Modifier::BOLD | Modifier::REVERSED);
-    frame.buffer_mut().set_style(area, faded);
     let big = area.height >= 21;
     let height = LOGO.len() as u16 + 2 + if big { 9 } else { 3 };
     let place = area.centered(Constraint::Length(LOGO_WIDTH), Constraint::Length(height));

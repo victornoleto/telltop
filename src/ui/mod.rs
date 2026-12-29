@@ -761,7 +761,8 @@ pub mod tests {
     use crate::config::Provider;
     use crate::group::{Kind, Uses};
     use crate::sensors::Battery;
-    use ratatui::style::Color;
+    use ratatui::buffer::{Buffer, Cell};
+    use ratatui::style::{Color, Modifier};
     use ratatui::{Terminal, backend::TestBackend};
 
     pub const GB: u64 = 1 << 30;
@@ -1973,7 +1974,7 @@ pub mod tests {
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
         terminal.draw(|frame| draw(frame, &mut ui, &Theme::plain())).unwrap();
         let buffer = terminal.backend().buffer();
-        let dim = |x, y| buffer[(x, y)].modifier.contains(ratatui::style::Modifier::DIM);
+        let dim = |x, y| buffer[(x, y)].modifier.contains(Modifier::DIM);
         assert!(dim(0, 0), "the border");
         for (x, letter) in [(2, "C"), (52, "M"), (77, "D")] {
             assert_eq!((buffer[(x, 0)].symbol(), dim(x, 0)), (letter, false), "CPU, memory and disk");
@@ -2103,6 +2104,89 @@ pub mod tests {
         ui.update(reading(vec![app("program:a", 10, 3.0)]), now);
         assert!(!ui.history.apps.contains_key("program:b"));
         assert_eq!(ui.history.apps["program:a"], [1.0, 3.0]);
+    }
+
+    /// What opens each dialog from the list.
+    const DIALOGS: [KeyCode; 4] = [KeyCode::Char('?'), KeyCode::Char('k'), KeyCode::Char('a'), KeyCode::Esc];
+
+    fn drawn(ui: &mut Ui, theme: &Theme, width: u16, height: u16) -> Buffer {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, ui, theme)).unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    #[test]
+    fn what_is_behind_a_dialog_stays_in_place_and_fades() {
+        let far = |cell: &Cell, theme: &Theme| match (cell.fg, theme.base().bg) {
+            (Color::Rgb(r, g, b), Some(Color::Rgb(x, y, z))) => r.abs_diff(x).max(g.abs_diff(y)).max(b.abs_diff(z)),
+            other => panic!("{other:?}"),
+        };
+        for name in Theme::NAMES {
+            let theme = Theme::exact(name);
+            for key in DIALOGS {
+                let (mut ui, now) = started(vec![app("program:a", 4000, 0.0)]);
+                let before = drawn(&mut ui, &theme, 120, 40);
+                press(&mut ui, key, now);
+                let after = drawn(&mut ui, &theme, 120, 40);
+                let (title, border, picked) =
+                    ((2, 0), (0, 5), (0..40).map(|y| (2, y)).find(|at| before[*at].symbol() == "▸").unwrap());
+                for at in [title, border, picked] {
+                    assert_eq!(before[at].symbol(), after[at].symbol(), "{name} {key:?}");
+                    assert!(!after[at].modifier.intersects(Modifier::BOLD | Modifier::REVERSED), "{name} {key:?}");
+                }
+                if theme.base().bg.is_some() {
+                    assert!(far(&after[title], &theme) * 4 < far(&before[title], &theme), "{name} {key:?}");
+                    assert!(far(&after[border], &theme) * 4 <= far(&before[border], &theme) + 4, "{name} {key:?}");
+                } else {
+                    assert_ne!(before[title].fg, after[title].fg, "with the colours of the terminal");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_cards_do_not_fade_while_the_options_show_the_theme_on_them() {
+        let theme = Theme::exact("nord");
+        let (mut ui, _) = started(vec![app("program:a", 4000, 0.0)]);
+        let before = drawn(&mut ui, &theme, 120, 40);
+        ui.open_options(menu::THEME);
+        let after = drawn(&mut ui, &theme, 120, 40);
+        for y in 0..10 {
+            for x in 0..120 {
+                assert_eq!(before[(x, y)], after[(x, y)], "{x}, {y}");
+            }
+        }
+        assert_ne!(before[(2, 10)].fg, after[(2, 10)].fg, "the title of the list");
+    }
+
+    #[test]
+    fn a_dialog_has_room_around_its_text_when_the_screen_has_it() {
+        for key in &DIALOGS[..3] {
+            let (mut ui, now) = started(vec![app("program:a", 4000, 0.0)]);
+            press(&mut ui, *key, now);
+            let inside = |ui: &mut Ui, width: u16, height: u16| -> Vec<String> {
+                let text = screen(ui, width, height);
+                let title = [" Help ", " Close a? ", " How the machine is doing "]
+                    .into_iter()
+                    .find(|title| text.contains(&format!("╭{title}─")))
+                    .expect(&text);
+                let lines: Vec<Vec<char>> = text.lines().map(|line| line.chars().collect()).collect();
+                let wanted: Vec<char> = format!("╭{title}").chars().collect();
+                let (y, x) = (0..lines.len())
+                    .find_map(|y| Some((y, lines[y].windows(wanted.len()).position(|w| w == wanted)?)))
+                    .unwrap();
+                let end = (x + 1..lines[y].len()).find(|x| lines[y][*x] == '╮').unwrap();
+                let rows = lines[y + 1..].iter().take_while(|line| line[x] != '╰');
+                rows.map(|line| line[x + 1..end].iter().collect()).collect()
+            };
+            let roomy = inside(&mut ui, 100, 30);
+            assert_eq!((roomy[0].trim(), roomy.last().unwrap().trim()), ("", ""), "above and below:\n{roomy:#?}");
+            assert!(roomy[1].starts_with("   ") && !roomy[1].starts_with("    "), "{roomy:#?}");
+            assert!(roomy.iter().all(|line| line.ends_with("   ")), "{roomy:#?}");
+            let small = inside(&mut ui, 60, 16);
+            let words = |lines: &[String]| lines.join(" ").split_whitespace().map(String::from).collect::<Vec<_>>();
+            assert_eq!(words(&small), words(&roomy), "nothing goes to make room");
+        }
     }
 
     fn picked(ui: &Ui) -> usize {

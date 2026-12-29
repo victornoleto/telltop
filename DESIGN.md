@@ -82,9 +82,12 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
 - Numbers are right-aligned. Units stay with the number, because memory mixes MB and GB.
 - Under 60x16 the screen says which size it needs.
 
-## Menu and options
+## Dialogs, menu and options
 
 - `Esc` always goes one step back. On the list there is nothing behind, so it opens the menu.
-- The menu fades the screen instead of hiding it. The picked item has double lines and an arrow.
-- The options sit below the cards, because the cards already show the theme. A change shows at once.
+- A dialog fades the screen instead of hiding it: every colour moves most of the way to the background. The 16 colours of
+  a terminal cannot be mixed, so there everything takes the one of the border.
+- The text of a dialog has three columns and a row around it, or what the screen can spare.
+- The picked item of the menu has double lines and an arrow.
+- The options sit below the cards, which do not fade, because they already show the theme. A change shows at once.
 - `Enter` saves and closes. `Esc` brings back what there was.

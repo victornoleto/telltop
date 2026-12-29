@@ -68,16 +68,17 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
     } else {
         app_list(frame, main, ui, theme);
     }
+    // The options leave the cards alone when there is room below them, because they already show the theme.
+    let place = if matches!(ui.view, View::Options(_)) && main.height >= 14 { main } else { area };
+    if !matches!(ui.view, View::List | View::Detail) {
+        place.positions().for_each(|at| theme.fade(&mut frame.buffer_mut()[at]));
+    }
     match &ui.view {
-        View::Help(_) => help(frame, area, ui.text, theme),
-        View::Menu(picked) => ui.spots = menu::menu(frame, area, *picked, ui.text, theme),
-        View::Options(choosing) => {
-            // Below the cards when there is room, because they already show the theme.
-            let place = if main.height >= 14 { main } else { area };
-            ui.spots = menu::options(frame, place, choosing.row, ui, theme);
-        }
-        View::Close(closing) => close_dialog(frame, area, closing, ui.text, theme),
-        View::Diagnosis(diagnosing) => diagnosis(frame, area, diagnosing, ui, theme),
+        View::Help(_) => help(frame, place, ui.text, theme),
+        View::Menu(picked) => ui.spots = menu::menu(frame, place, *picked, ui.text, theme),
+        View::Options(choosing) => ui.spots = menu::options(frame, place, choosing.row, ui, theme),
+        View::Close(closing) => close_dialog(frame, place, closing, ui.text, theme),
+        View::Diagnosis(diagnosing) => diagnosis(frame, place, diagnosing, ui, theme),
         View::List | View::Detail => {}
     }
 }
@@ -809,12 +810,15 @@ pub fn popup(
 ) -> Rect {
     let hints = keys_within(area.width as usize - 2, hints, theme);
     let title = title.into();
-    let width =
-        lines.iter().map(Line::width).chain([hints.width(), Span::raw(&title).width()]).max().unwrap_or(0) as u16 + 4;
-    let height = lines.len() as u16 + 2;
+    let content = lines.iter().map(Line::width).max().unwrap_or(0) as u16;
+    // Room around the text, as much of it as the screen has.
+    let free = |whole: u16, content: usize| whole.saturating_sub(content as u16 + 2) / 2;
+    let margin = Margin::new(free(area.width, content.into()).clamp(1, 3), free(area.height, lines.len()).min(1));
+    let width = (content + 2 * margin.horizontal).max(hints.width().max(Span::raw(&title).width()) as u16 + 2) + 2;
+    let height = lines.len() as u16 + 2 * margin.vertical + 2;
     let area = area.centered(Constraint::Length(width.min(area.width)), Constraint::Length(height.min(area.height)));
     let block = card(Span::styled(title, theme.title()), theme.accent()).title_bottom(hints);
-    let inner = block.inner(area).inner(Margin::new(1, 0));
+    let inner = block.inner(area).inner(margin);
     let scroll = keep.end.saturating_sub(inner.height as usize).min(keep.start);
     frame.render_widget(Clear, area);
     frame.buffer_mut().set_style(area, theme.base());

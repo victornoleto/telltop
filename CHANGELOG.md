@@ -12,6 +12,7 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 ### Changed
 
 - **The four cards read the same way.** The title is the name and how hot it is, and each percentage stands beside its own bar. How many GB of memory there are is now on the lower border.
+- **Dialogs stand out.** What is behind them fades, and their text has more room.
 
 ### Fixed
 

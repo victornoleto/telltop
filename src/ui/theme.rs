@@ -1,8 +1,9 @@
 //! Colours repeat what words, heights and bar lengths already say. See DESIGN.md.
 
 use crate::group::Weight;
+use ratatui::buffer::Cell;
 use ratatui::style::{Color, Modifier, Style};
-use std::env;
+use std::{env, mem};
 
 /// What a colour stands for. Each has its own card, border and steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +57,13 @@ const fn painted(
 
 const fn rgb(hex: u32) -> Color {
     Color::Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+/// `part` of the way from one colour to the other, from 0 to 1.
+fn mix(from: Color, to: Color, part: f64) -> Color {
+    let (Color::Rgb(r, g, b), Color::Rgb(x, y, z)) = (from, to) else { return from };
+    let between = |from: u8, to: u8| (f64::from(from) + (f64::from(to) - f64::from(from)) * part).round() as u8;
+    Color::Rgb(between(r, x), between(g, y), between(b, z))
 }
 
 /// The first one is the default.
@@ -248,6 +256,20 @@ impl Theme {
     }
     pub fn selected(&self) -> Style {
         Style::new().add_modifier(Modifier::BOLD | Modifier::REVERSED)
+    }
+    /// For what is behind a dialog: still in place, but almost gone.
+    pub fn fade(&self, cell: &mut Cell) {
+        let Some(paper) = &self.palette.paper else {
+            // Colours of the terminal cannot be mixed.
+            cell.set_style(self.frame().remove_modifier(Modifier::BOLD | Modifier::REVERSED));
+            return;
+        };
+        if cell.modifier.contains(Modifier::REVERSED) {
+            mem::swap(&mut cell.fg, &mut cell.bg);
+        }
+        cell.modifier = Modifier::empty();
+        cell.fg = mix(cell.fg, paper.back, 0.78);
+        cell.bg = mix(cell.bg, paper.back, 0.88);
     }
     pub fn weight(&self, weight: Weight) -> Style {
         match weight {
