@@ -1,11 +1,12 @@
 //! Draws the state in `mod.rs`. Layout rules are in DESIGN.md.
 
-use super::format::{clean, fit, graph, hanging, lasted, listed, roughly, size, speed};
+use super::format::{clean, fit, graph, hanging, lasted, lasts, listed, roughly, size, speed};
 use super::headline::{Resource, State, state, who};
 use super::{Answer, Closing, Diagnosing, LIGHT, Sort, Stage, Theme, Tone, Ui, View, menu, processes};
 use crate::actions::{Reason, Verdict};
 use crate::ai::Advice;
 use crate::group::{App, HIGH_CPU, Kind, Part, Weight};
+use crate::sensors::Battery;
 use crate::text::{Text, fill};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
@@ -195,6 +196,15 @@ fn degrees(temp: f64, tone: Tone, theme: &Theme) -> Span<'static> {
     Span::styled(format!("{temp:.0}°C"), theme.number(tone, (temp - 30.0) / 70.0))
 }
 
+/// How full it is and how long it lasts, while the machine runs on it. One that is almost empty stands out.
+fn battery(ui: &Ui, theme: &Theme) -> Vec<Span<'static>> {
+    let Some(Battery { percent, left }) = ui.reading.snapshot.battery else { return Vec::new() };
+    let look = if percent <= 15.0 { theme.weight(Weight::High) } else { theme.text() };
+    let full = Span::styled(format!("{} {percent:.0}%", ui.text.battery), look);
+    let left = left.map(|left| Span::styled(lasts(left), theme.text()));
+    Vec::from_iter([full].into_iter().chain(left))
+}
+
 fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: bool) {
     let s = &ui.reading.snapshot;
     let room = area.width as usize - 2;
@@ -211,8 +221,12 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: boo
     let full = problem(State::Cpu, ui.text.cpu_full, ui, theme);
     let problem = full.or(problem(State::Heat, ui.text.cpu_hot, ui, theme));
     let border = border(&problem, Tone::Cpu, theme);
+    // The battery gives way to a problem, and a name to the battery.
+    let taken = problem.as_ref().map_or(0, |problem| problem.width() + 2);
+    let battery = on_border(fewer_and_fewer(battery(ui, theme)), room.saturating_sub(taken)).right_aligned();
     let below = [problem, user(Resource::Cpu, ui, theme), gpu].into_iter().flatten().collect();
-    let block = card(on_border(titles, room), border).title_bottom(on_border(fewer_and_fewer(below), room));
+    let below = on_border(fewer_and_fewer(below), room - battery.width());
+    let block = card(on_border(titles, room), border).title_bottom(below).title_bottom(battery);
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
 

@@ -3,7 +3,7 @@
 use crate::disk::{self, Activity, Who};
 use crate::gpu::{Graphics, Opening};
 use crate::group::{Cgroups, Proc, Uses, container_id, system_service};
-use crate::sensors::Sensors;
+use crate::sensors::{Battery, Sensors};
 use crate::sockets::Traffic;
 use procfs::net::{DeviceStatus, dev_status};
 use procfs::process::Stat;
@@ -61,6 +61,8 @@ pub struct Snapshot {
     pub gpu_temp: Option<f64>,
     /// Of the hottest disk that does not turn.
     pub disk_temp: Option<f64>,
+    /// While the machine runs on it.
+    pub battery: Option<Battery>,
     /// Share of the time in which some task waited for the resource, 0 to 100. The worse of the last 10 s and the last
     /// minute, so that a problem shows at once and does not come and go.
     pub cpu_pressure: f32,
@@ -196,8 +198,9 @@ impl Collector {
         self.last = Some(Instant::now());
         self.sample += 1;
 
-        let (temp, disk_temp, heat) = (self.sensors.cpu(), self.sensors.disk(), self.sensors.heat(elapsed));
-        let mut snapshot = Snapshot { temp, disk_temp, heat, disks: disks(), ..Default::default() };
+        let (temp, heat) = (self.sensors.cpu(), self.sensors.heat(elapsed));
+        let (disk_temp, battery) = self.sensors.disk_and_battery();
+        let mut snapshot = Snapshot { temp, disk_temp, battery, heat, disks: disks(), ..Default::default() };
         self.read_cpu(&mut snapshot);
         let disks = whole_disks(procfs::diskstats().unwrap_or_default());
         let disk = self.disk.next(disk_bytes(&disks), elapsed);

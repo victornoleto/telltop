@@ -10,6 +10,7 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 - **How hot the graphics card is.** NVIDIA, AMD and the Intel cards with a thermometer. One that sleeps is not woken up to ask.
 - **How hot the disk is.** The hottest SSD, beside the name of its card. Hard disks are left out: the question can keep some of them from ever stopping.
 - **When heat slows the CPU down.** From a quarter of the time on, its card says `CPU slowed by heat`, and the diagnosis knows it too. Only Intel processors count that time.
+- **The battery, while the machine runs on it.** How full it is and about how long it lasts, on the card of the CPU. Two batteries count as one, and that of a mouse does not count.
 
 ### Changed
 

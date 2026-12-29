@@ -34,6 +34,12 @@ pub fn lasted(seconds: u64) -> String {
     }
 }
 
+/// How long a battery lasts. Nobody can tell to the minute, so it is in steps, which also lets the number rest.
+pub fn lasts(seconds: f64) -> String {
+    let step = if seconds < 3600.0 { 300.0 } else { 600.0 };
+    lasted(((seconds / step).round().max(1.0) * step) as u64)
+}
+
 /// `5h` or `3d`, for a text that rests while the minutes go by.
 pub fn roughly(seconds: u64) -> String {
     let unit = if seconds < 86_400 { 3600 } else { 86_400 };
@@ -160,6 +166,18 @@ mod tests {
     fn a_time_that_rests_has_one_unit() {
         for (seconds, want) in [(3600, "1h"), (18_600, "5h"), (86_399, "23h"), (86_400, "1d"), (273_600, "3d")] {
             assert_eq!(roughly(seconds), want);
+        }
+        for (minutes, want) in [
+            (0.0, "5min"),
+            (7.4, "5min"),
+            (7.6, "10min"),
+            (57.6, "1h"),
+            (62.0, "1h"),
+            (184.9, "3h"),
+            (185.1, "3h 10min"),
+            (1500.0, "1d 1h"),
+        ] {
+            assert_eq!(lasts(minutes * 60.0), want, "{minutes}");
         }
     }
 

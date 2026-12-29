@@ -760,6 +760,7 @@ pub mod tests {
     use crate::ai::Advice;
     use crate::config::Provider;
     use crate::group::{Kind, Uses};
+    use crate::sensors::Battery;
     use ratatui::style::Color;
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -1406,6 +1407,39 @@ pub mod tests {
     }
 
     #[test]
+    fn a_machine_on_its_battery_says_how_much_is_left() {
+        let (mut ui, now) = started(vec![]);
+        let calm = || {
+            let battery = Some(Battery { percent: 82.4, left: Some(11_500.0) });
+            Snapshot { battery, ..reading(vec![]).snapshot.clone() }
+        };
+        let mut says = |snapshot: Snapshot, width: u16, text: &'static Text| {
+            ui.text = text;
+            ui.update(Arc::new(Reading { snapshot, apps: vec![app("program:Browser", 900, 40.0)] }), now);
+            let below = borders(&screen(&mut ui, width, 16), BELOW)[0].clone();
+            below.split('─').filter(|part| !part.is_empty()).map(String::from).collect::<Vec<_>>()
+        };
+        let english = Text::of("en");
+        for width in [63, 80, 100, 160] {
+            assert_eq!(says(calm(), width, english), [" Battery 82%  3h 10min "], "{width}");
+        }
+        for text in Text::ALL {
+            assert_eq!(says(calm(), 60, text), [format!(" {} 82% ", text.battery)], "the time is the first to go");
+        }
+        let silent = Snapshot { battery: Some(Battery { percent: 82.4, left: None }), ..calm() };
+        assert_eq!(says(silent, 160, english), [" Battery 82% "]);
+
+        let busy = || Snapshot { cpu: 45.0, ..calm() };
+        assert_eq!(says(busy(), 100, english), [" Browser 40% ", " Battery 82%  3h 10min "]);
+        assert_eq!(says(busy(), 80, english), [" Battery 82%  3h 10min "], "the list has the name too");
+        let full = || Snapshot { cpu: 97.0, cpu_pressure: 60.0, ..calm() };
+        assert_eq!(says(full(), 160, english), [" CPU is full  Browser 40% ", " Battery 82%  3h 10min "]);
+        assert_eq!(says(full(), 80, english), [" CPU is full ", " Battery 82% "]);
+        assert_eq!(says(full(), 60, english), [" CPU is full "], "a problem never goes");
+        assert_eq!(says(Snapshot { battery: None, ..calm() }, 160, english), [""; 0], "plugged in");
+    }
+
+    #[test]
     fn any_terminal_size_draws_without_panicking() {
         let apps: Vec<App> = (0..40).map(|i| app(&format!("program:p{i}"), 1000 - i, 0.0)).collect();
         let (mut ui, now) = started(apps.clone());
@@ -1415,6 +1449,7 @@ pub mod tests {
             gpu_mem: Some((GB, GB)),
             gpu_temp: Some(100.0),
             disk_temp: Some(100.0),
+            battery: Some(Battery { percent: 100.0, left: Some(1e5) }),
             heat: 90.0,
             cpu_pressure: 90.0,
             io_pressure: 90.0,
