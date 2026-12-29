@@ -8,6 +8,10 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 
 - **The sentence on top is gone.** What it said is now on the card it is about. A problem is a few words on the lower border of its card, as in `Low on memory`, and the whole border lights up. Who keeps the CPU, the graphics card, a disk or the network busy stands on the border too. The list gains a row, and `telltop --once` still opens with the sentence.
 
+### Fixed
+
+- In a terminal with 60 columns, the title of the memory was cut.
+
 ## [0.4.0] - 2026-12-29
 
 Says who keeps the machine busy: the graphics card, a disk or the network.

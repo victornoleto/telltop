@@ -1687,6 +1687,7 @@ pub mod tests {
         assert!(screen(&mut ui, 80, 24).contains("Python support in the editor."));
     }
 
+    const ABOVE: [char; 2] = ['╭', '╮'];
     const BELOW: [char; 2] = ['╰', '╯'];
     /// What the cards say on their upper or lower border, from left to right.
     fn borders(text: &str, [left, right]: [char; 2]) -> Vec<String> {
@@ -1695,6 +1696,23 @@ pub mod tests {
         cards.map(|card| card.trim_matches('─').to_string()).collect()
     }
     const MB: f64 = 1048576.0;
+
+    #[test]
+    fn the_memory_says_how_much_there_is_in_any_width_and_language() {
+        for (language, exact, whole, short) in [
+            ("en", " Memory 11.6 of 32.0 GB ", " Memory 12 of 32 GB ", " Memory 12/32 "),
+            ("pt-BR", " Memória 11.6 de 32.0 GB ", " Memória 12 de 32 GB ", " Memória 12/32 "),
+            ("es", " Memoria 11.6 de 32.0 GB ", " Memoria 12 de 32 GB ", " Memoria 12/32 "),
+        ] {
+            let (mut ui, now) = started(vec![]);
+            ui.text = Text::of(language);
+            let snapshot = Snapshot { mem_used: 116 * GB / 10, ..reading(vec![]).snapshot.clone() };
+            ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
+            for (width, wanted) in [(60, short), (80, whole), (120, exact)] {
+                assert_eq!(borders(&screen(&mut ui, width, 16), ABOVE)[1], wanted, "{width}");
+            }
+        }
+    }
 
     #[test]
     fn a_calm_machine_says_nothing_but_its_numbers() {

@@ -232,24 +232,28 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
 
 fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let s = &ui.reading.snapshot;
-    let title = |digits: usize| {
-        let gb = |bytes: u64| format!("{:.digits$}", bytes as f64 / (1u64 << 30) as f64);
-        format!(" {} ", fill(ui.text.memory_of, &[&gb(s.mem_used), &gb(s.mem_total)]))
-    };
-    let exact = title(1);
-    let title = if Span::raw(&exact).width() + 2 > area.width as usize { title(0) } else { exact };
-    let short = problem(State::Memory, ui.text.memory_short, ui, theme);
+    let t = ui.text;
+    let room = area.width as usize - 2;
+    let gb = |digits: usize| [s.mem_used, s.mem_total].map(|n| format!("{:.digits$}", n as f64 / (1u64 << 30) as f64));
+    let ([used, total], [about, all]) = (gb(1), gb(0));
+    let titles = [
+        fill(t.memory_of, &[&used, &total]),
+        fill(t.memory_of, &[&about, &all]),
+        format!("{} {about}/{all}", t.memory),
+        t.memory.into(),
+    ];
+    let short = problem(State::Memory, t.memory_short, ui, theme);
     let border = border(&short, Tone::Memory, theme);
     let below = [short, user(Resource::Memory, ui, theme)].into_iter().flatten().collect();
-    let below = on_border(fewer_and_fewer(below), area.width as usize - 2);
-    let block = card(Span::styled(title, theme.title()), border).title_bottom(below);
+    let title = on_border(titles.map(|title| Line::styled(title, theme.title())), room);
+    let block = card(title, border).title_bottom(on_border(fewer_and_fewer(below), room));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
     let percent = |used: u64, total: u64| 100.0 * used as f64 / total.max(1) as f64;
     let width = inner.width as usize;
-    let mut lines = vec![meter_line(ui.text.used, 4, percent(s.mem_used, s.mem_total), width, Tone::Memory, theme)];
+    let mut lines = vec![meter_line(t.used, 4, percent(s.mem_used, s.mem_total), width, Tone::Memory, theme)];
     if s.swap_total > 0 {
-        lines.push(meter_line(ui.text.swap, 4, percent(s.swap_used, s.swap_total), width, Tone::Memory, theme));
+        lines.push(meter_line(t.swap, 4, percent(s.swap_used, s.swap_total), width, Tone::Memory, theme));
     }
     if let Some((used, total)) = s.gpu_mem {
         lines.push(meter_line("GPU", 4, percent(used, total), width, Tone::Memory, theme));
