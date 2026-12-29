@@ -1,7 +1,7 @@
 //! Draws the state in `mod.rs`. Layout rules are in DESIGN.md.
 
 use super::format::{clean, fit, graph, hanging, lasted, listed, roughly, size, speed};
-use super::headline::{State, headline};
+use super::headline::{Resource, State, state, who};
 use super::{Answer, Closing, Diagnosing, LIGHT, Sort, Stage, Theme, Tone, Ui, View, menu, processes};
 use crate::actions::{Reason, Verdict};
 use crate::ai::Advice;
@@ -33,13 +33,10 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
         30.. => 8,
         _ => 6,
     };
-    let [first, top, main] =
-        Layout::vertical([Constraint::Length(1), Constraint::Length(cards), Constraint::Fill(1)]).areas(area);
+    let [top, main] = Layout::vertical([Constraint::Length(cards), Constraint::Fill(1)]).areas(area);
     let half = if area.width >= 100 { 50 } else { 40 };
     let [cpu, mem, disk] =
         Layout::horizontal([Constraint::Percentage(half), Constraint::Fill(1), Constraint::Fill(1)]).areas(top);
-    // In line with the titles of the cards.
-    sentence(frame, Rect { x: first.x + 2, width: first.width - 3, ..first }, ui, theme);
     cpu_card(frame, cpu, ui, theme);
     memory_card(frame, mem, ui, theme);
     disk_card(frame, disk, ui, theme);
@@ -72,15 +69,51 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
     }
 }
 
-/// How the machine is doing. A problem stands out the way a heavy program does.
-fn sentence(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
-    let said = headline(&ui.reading, |app| ui.label(app).name, ui.text, area.width as usize);
-    let style = if said.state == State::Fine { theme.title() } else { theme.weight(Weight::High) };
-    frame.render_widget(Line::from(vec![Span::styled(said.lead, style), Span::raw(" "), Span::raw(said.rest)]), area);
-}
-
 fn card<'a>(title: impl Into<Line<'a>>, border: Style) -> Block<'a> {
     Block::bordered().border_type(BorderType::Rounded).border_style(border).title(title)
+}
+
+/// These parts in one line, this far from each other.
+fn joined(parts: impl IntoIterator<Item = Span<'static>>, gap: &'static str) -> Line<'static> {
+    Line::from_iter(parts.into_iter().flat_map(|part| [Span::raw(gap), part]).skip(1))
+}
+
+/// All of these parts, then without the last one, and so on.
+fn fewer_and_fewer(parts: Vec<Span<'static>>) -> impl Iterator<Item = Line<'static>> {
+    (1..=parts.len()).rev().map(move |n| joined(parts[..n].to_vec(), "  "))
+}
+
+/// The first of these lines that shows whole. Nothing on a card is cut.
+fn first_that_fits(ways: impl IntoIterator<Item = Line<'static>>, room: usize) -> Line<'static> {
+    ways.into_iter().find(|line| line.width() <= room).unwrap_or_default()
+}
+
+/// The same for the border of a card, which goes on around the text.
+fn on_border(ways: impl IntoIterator<Item = Line<'static>>, room: usize) -> Line<'static> {
+    let mut line = first_that_fits(ways, room.saturating_sub(2));
+    if !line.spans.is_empty() {
+        line.spans.insert(0, " ".into());
+        line.push_span(" ");
+    }
+    line
+}
+
+/// What the machine is short of. It stands out the way a heavy program does.
+fn problem(what: State, says: &'static str, ui: &Ui, theme: &Theme) -> Option<Span<'static>> {
+    (state(&ui.reading.snapshot) == what).then(|| Span::styled(says, theme.weight(Weight::High)))
+}
+
+/// A card with a problem lights up.
+fn border(problem: &Option<Span>, tone: Tone, theme: &Theme) -> Style {
+    if problem.is_some() { theme.number(tone, 1.0) } else { theme.border(tone) }
+}
+
+/// Who is behind it, as in `Google Chrome 40%`. The speed of a disk or the network already stands beside the name.
+fn user(what: Resource, ui: &Ui, theme: &Theme) -> Option<Span<'static>> {
+    let (app, number) = who(&ui.reading, what)?;
+    let name = ui.label(app).name;
+    let alone = matches!(what, Resource::Disk | Resource::Network);
+    Some(Span::styled(if alone { name } else { format!("{name} {number}") }, theme.text()))
 }
 
 /// `■■■■······`: length says how much. Each block has the colour of its place on the scale.
@@ -135,25 +168,20 @@ fn spark(values: &VecDeque<f64>, max: f64, width: usize, theme: &Theme) -> Vec<S
 
 fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let s = &ui.reading.snapshot;
-    let title = |gap: &'static str, temp: Option<f64>| {
-        // From a cool idle to where processors slow themselves down.
-        let hot = |temp: f64| theme.number(Tone::Cpu, (temp - 30.0) / 70.0);
-        let cpu = Span::styled(format!("CPU {:.0}%", s.cpu), theme.title());
-        let temp = temp.map(|temp| Span::styled(format!("{temp:.0}°C"), hot(temp)));
-        let gpu = s.gpu.map(|gpu| Span::styled(format!("GPU {gpu:.0}%"), theme.title()));
-        let mut title = Line::from(" ");
-        for part in [Some(cpu), temp, gpu].into_iter().flatten() {
-            if title.spans.len() > 1 {
-                title.push_span(gap);
-            }
-            title.push_span(part);
-        }
-        title.push_span(" ");
-        title
+    let room = area.width as usize - 2;
+    let name = |what: &str, percent: f64| Span::styled(format!("{what} {percent:.0}%"), theme.title());
+    // From a cool idle to where processors slow themselves down.
+    let hot = |temp: f64| Span::styled(format!("{temp:.0}°C"), theme.number(Tone::Cpu, (temp - 30.0) / 70.0));
+    let title = |temp: Option<f64>, gap| {
+        let parts = [Some(name("CPU", s.cpu)), temp.map(hot), s.gpu.map(|gpu| name("GPU", gpu))];
+        joined(parts.into_iter().flatten(), gap)
     };
-    let ways = [title("  ", s.temp), title(" ", s.temp), title("  ", None)];
-    let fitting = ways.into_iter().find(|title| title.width() + 2 <= area.width as usize);
-    let block = card(fitting.unwrap_or_default(), theme.border(Tone::Cpu));
+    let title = on_border([title(s.temp, "  "), title(s.temp, " "), title(None, "  ")], room);
+    let gpu = user(Resource::Gpu, ui, theme).map(|user| Span::styled(format!("GPU: {}", user.content), user.style));
+    let full = problem(State::Cpu, ui.text.cpu_full, ui, theme);
+    let border = border(&full, Tone::Cpu, theme);
+    let below = [full, user(Resource::Cpu, ui, theme), gpu].into_iter().flatten().collect();
+    let block = card(title, border).title_bottom(on_border(fewer_and_fewer(below), room));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
 
@@ -210,7 +238,11 @@ fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     };
     let exact = title(1);
     let title = if Span::raw(&exact).width() + 2 > area.width as usize { title(0) } else { exact };
-    let block = card(Span::styled(title, theme.title()), theme.border(Tone::Memory));
+    let short = problem(State::Memory, ui.text.memory_short, ui, theme);
+    let border = border(&short, Tone::Memory, theme);
+    let below = [short, user(Resource::Memory, ui, theme)].into_iter().flatten().collect();
+    let below = on_border(fewer_and_fewer(below), area.width as usize - 2);
+    let block = card(Span::styled(title, theme.title()), border).title_bottom(below);
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
     let percent = |used: u64, total: u64| 100.0 * used as f64 / total.max(1) as f64;
@@ -227,31 +259,41 @@ fn memory_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     frame.render_widget(Paragraph::new(plot(ui.history.mem.iter(), 100.0, bottom, Tone::Memory, theme)), bottom);
 }
 
-/// The longest way to say something comes first, and the last one is cut if it has to be.
-fn first_that_fits<const N: usize>(ways: [String; N], room: usize) -> String {
-    let fitting = ways.iter().find(|text| Span::raw(text.as_str()).width() <= room).or(ways.last());
-    fitting.map(|text| fit(text, room)).unwrap_or_default()
+/// Two speeds in less and less room: `2.8` with `0.2 MB/s`, then without the unit, then without decimals.
+fn speeds(one: f64, other: f64) -> [[String; 2]; 3] {
+    let without_unit = |speed: &str| speed.trim_end_matches(" MB/s").to_string();
+    let whole = |bytes: f64| format!("{:.0}", bytes / (1 << 20) as f64);
+    let (first, second) = (without_unit(&speed(one)), speed(other));
+    let bare = [first.clone(), without_unit(&second)];
+    [[first, second], bare, [whole(one), whole(other)]]
 }
 
-fn without_unit(speed: &str) -> String {
-    speed.trim_end_matches(" MB/s").into()
+/// A problem, a speed and who is behind it, in less and less room. Give the longest way to say the speed first.
+fn moving(
+    problem: Option<Span<'static>>,
+    ways: Vec<String>,
+    name: Option<Span<'static>>,
+    theme: &Theme,
+) -> Vec<Line<'static>> {
+    let ways: Vec<Span> = ways.into_iter().map(|way| Span::styled(way, theme.dim())).collect();
+    let line = |way: Option<&Span<'static>>, name: Option<&Span<'static>>| {
+        joined([problem.as_ref(), way, name].into_iter().flatten().cloned(), "  ")
+    };
+    let named = ways.iter().map(|way| line(Some(way), name.as_ref()));
+    let alone = ways.iter().map(|way| line(Some(way), None));
+    named.chain(alone).chain([line(None, None)]).collect()
 }
 
 fn disk_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let t = ui.text;
     let s = &ui.reading.snapshot;
     let room = area.width as usize - 2;
-    let title = first_that_fits([t.disk_and_net, t.disk].map(|title| format!(" {title} ")), room);
-    let (received, sent) = (speed(s.net_in), speed(s.net_out));
-    let whole = |bytes: f64| format!("{:.0}", bytes / (1 << 20) as f64);
-    let net = [
-        (without_unit(&received), sent.clone()),
-        (without_unit(&received), without_unit(&sent)),
-        (whole(s.net_in), whole(s.net_out)),
-    ];
-    let net = first_that_fits(net.map(|(received, sent)| format!(" {} ↓{received} ↑{sent} ", t.net)), room);
-    let block =
-        card(Span::styled(title, theme.title()), theme.border(Tone::Disk)).title_bottom(Span::styled(net, theme.dim()));
+    let title = [t.disk_and_net, t.disk].map(|title| Line::styled(title, theme.title()));
+    let net = speeds(s.net_in, s.net_out).map(|[received, sent]| format!("{} ↓{received} ↑{sent}", t.net));
+    let slow = problem(State::Disk, t.disk_slow, ui, theme);
+    let border = border(&slow, Tone::Disk, theme);
+    let below = moving(slow, net.into(), user(Resource::Network, ui, theme), theme);
+    let block = card(on_border(title, room), border).title_bottom(on_border(below, room));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
     let width = inner.width as usize;
@@ -268,14 +310,11 @@ fn disk_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let peak = ui.history.read.iter().chain(&ui.history.write).copied().fold(1048576.0, f64::max);
     let above = Rect { height: up as u16, ..inner };
     lines.extend(plot(ui.history.read.iter(), peak, above, Tone::Disk, theme));
-    let (read, write) = (without_unit(&speed(s.disk_read)), speed(s.disk_write));
-    let speeds = [
-        fill(t.read_write, &[&read, &write]),
-        format!("↑ {read}  ↓ {write}"),
-        format!("↑{read} ↓{write}"),
-        format!("↑{read} ↓{}", without_unit(&write)),
-    ];
-    lines.push(Line::styled(first_that_fits(speeds, width), theme.dim()));
+    let moved = speeds(s.disk_read, s.disk_write);
+    let [read, write] = &moved[0];
+    let mut ways = vec![fill(t.read_write, &[read, write]), format!("↑ {read}  ↓ {write}")];
+    ways.extend(moved.iter().map(|[read, write]| format!("↑{read} ↓{write}")));
+    lines.push(first_that_fits(moving(None, ways, user(Resource::Disk, ui, theme), theme), width));
     for (i, row) in hanging(ui.history.write.iter(), peak, width, down).into_iter().enumerate() {
         lines.push(Line::styled(row, theme.step(Tone::Disk, (i as f64 + 0.5) / down as f64)));
     }

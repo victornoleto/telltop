@@ -7,11 +7,13 @@ pub struct Text {
     /// The tag for the configuration and for the AI.
     pub tag: &'static str,
 
-    // The sentence on top. The first four start it.
-    pub fine: &'static str,
+    // A problem, on the border of the card it is about.
     pub memory_short: &'static str,
     pub disk_slow: &'static str,
     pub cpu_full: &'static str,
+
+    // The first line of `--once`, which starts with a problem or with the first of these.
+    pub fine: &'static str,
     pub memory_left: &'static str,
     pub uses_most: &'static str,
     pub disk_wait: &'static str,
@@ -238,10 +240,10 @@ static EN: Text = Text {
     language: "English",
     tag: "en",
 
-    fine: "All good.",
-    memory_short: "Low on memory.",
-    disk_slow: "The disk is slow.",
-    cpu_full: "The CPU is full.",
+    memory_short: "Low on memory",
+    disk_slow: "Slow disk",
+    cpu_full: "CPU is full",
+    fine: "All good",
     memory_left: "{} of memory left.",
     uses_most: "{} uses the most, {}.",
     disk_wait: "Programs are waiting for it.",
@@ -432,10 +434,10 @@ static PT_BR: Text = Text {
     language: "Português (Brasil)",
     tag: "pt-BR",
 
-    fine: "Tudo bem.",
-    memory_short: "Falta memória.",
-    disk_slow: "O disco está lento.",
-    cpu_full: "A CPU está cheia.",
+    memory_short: "Falta memória",
+    disk_slow: "Disco lento",
+    cpu_full: "CPU cheia",
+    fine: "Tudo bem",
     memory_left: "Sobram {} de memória.",
     uses_most: "Quem mais usa é {}, {}.",
     disk_wait: "Os programas esperam por ele.",
@@ -626,10 +628,10 @@ static ES: Text = Text {
     language: "Español",
     tag: "es",
 
-    fine: "Todo bien.",
-    memory_short: "Falta memoria.",
-    disk_slow: "El disco está lento.",
-    cpu_full: "La CPU está llena.",
+    memory_short: "Falta memoria",
+    disk_slow: "Disco lento",
+    cpu_full: "CPU llena",
+    fine: "Todo bien",
     memory_left: "Quedan {} de memoria.",
     uses_most: "Quien más usa es {}, {}.",
     disk_wait: "Los programas lo esperan.",

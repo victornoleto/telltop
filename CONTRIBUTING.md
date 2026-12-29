@@ -28,7 +28,7 @@ The screen never waits for the other two.
 | `src/catalog.rs` | what common programs are, and what is lost by closing them |
 | `src/ai/` | what is sent, how the answer is checked, the cache, and the providers |
 | `src/actions.rs` | what may be closed, and how |
-| `src/ui/` | state in `mod.rs`, the sentence on top in `headline.rs`, drawing in `draw.rs` and `menu.rs`, colours in `theme.rs` |
+| `src/ui/` | state in `mod.rs`, problems and who is behind them in `headline.rs`, drawing in `draw.rs` and `menu.rs`, colours in `theme.rs` |
 | `src/text.rs` | every text on the screen, by language |
 | `src/config.rs` | the configuration file, the providers and their lists of models |
 

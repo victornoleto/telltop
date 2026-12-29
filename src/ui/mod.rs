@@ -757,7 +757,7 @@ pub mod tests {
     use super::*;
     use crate::ai::Advice;
     use crate::config::Provider;
-    use crate::group::Kind;
+    use crate::group::{Kind, Uses};
     use ratatui::style::Color;
     use ratatui::{Terminal, backend::TestBackend};
 
@@ -1034,7 +1034,7 @@ pub mod tests {
             screen(&mut ui, width, 16)
         };
         let title = |text: String| {
-            let line = text.lines().nth(1).unwrap().trim_start_matches('"').to_string();
+            let line = text.lines().next().unwrap().trim_start_matches('"').to_string();
             line.split('╮').next().unwrap().trim_matches(['╭', '─']).to_string()
         };
         assert_eq!(title(show(39.0, Some(58.0), Some(13.0), None, 100)), " CPU 39%  58°C  GPU 13% ");
@@ -1687,25 +1687,116 @@ pub mod tests {
         assert!(screen(&mut ui, 80, 24).contains("Python support in the editor."));
     }
 
-    #[test]
-    fn the_first_row_says_how_the_machine_is_doing() {
-        let (mut ui, now) = started(vec![app("desktop:org.web.Browser", 4300, 2.0)]);
-        ui.labels.insert("desktop:org.web.Browser".into(), Label { name: "Web Browser".into(), ..Default::default() });
-        let first = |ui: &mut Ui| {
-            let mut terminal = Terminal::new(TestBackend::new(60, 16)).unwrap();
-            terminal.draw(|frame| draw(frame, ui, &Theme::exact("telltop"))).unwrap();
-            let buffer = terminal.backend().buffer();
-            let row: String = (0..60).map(|x| buffer[(x, 0)].symbol()).collect();
-            (row.trim_end().to_string(), buffer[(2, 0)].fg)
-        };
-        let (fine, usual) = first(&mut ui);
-        assert_eq!(fine, "  All good. 21.0 GB of memory left.", "in line with the titles below");
+    const BELOW: [char; 2] = ['╰', '╯'];
+    /// What the cards say on their upper or lower border, from left to right.
+    fn borders(text: &str, [left, right]: [char; 2]) -> Vec<String> {
+        let line = text.lines().find(|line| line.contains(left)).expect(text);
+        let cards = line.split(left).skip(1).map(|card| card.split(right).next().unwrap());
+        cards.map(|card| card.trim_matches('─').to_string()).collect()
+    }
+    const MB: f64 = 1048576.0;
 
-        let short = Snapshot { mem_total: 32 * GB, mem_used: 31 * GB, ..Default::default() };
-        ui.update(Arc::new(Reading { snapshot: short, apps: ui.reading.apps.clone() }), now);
-        let (problem, colour) = first(&mut ui);
-        assert_eq!(problem, "  Low on memory. Web Browser uses the most, 4.2 GB.");
-        assert_ne!(colour, usual, "and it stands out");
+    #[test]
+    fn a_calm_machine_says_nothing_but_its_numbers() {
+        let (mut ui, _) = started(vec![app("program:a", 4000, 12.0)]);
+        let text = screen(&mut ui, 100, 24);
+        assert!(text.starts_with("\"╭ CPU 12%  58°C ─"), "the cards open the screen:\n{text}");
+        assert_eq!(borders(&text, BELOW), ["", "", " Net ↓0.0 ↑0.0 MB/s "]);
+    }
+
+    #[test]
+    fn a_problem_is_written_on_the_card_it_is_about() {
+        let calm = || reading(vec![]).snapshot.clone();
+        for text in Text::ALL {
+            let (mut ui, now) = started(vec![]);
+            ui.text = text;
+            for (card, problem, snapshot) in [
+                (0, text.cpu_full, Snapshot { cpu: 97.0, cpu_pressure: 60.0, ..calm() }),
+                (1, text.memory_short, Snapshot { mem_used: 32 * GB, ..calm() }),
+                (2, text.disk_slow, Snapshot { io_pressure: 60.0, ..calm() }),
+            ] {
+                ui.update(Arc::new(Reading { snapshot, apps: vec![app("program:Web Browser", 4300, 80.0)] }), now);
+                for width in [60, 80, 100, 160, 200] {
+                    let drawn = screen(&mut ui, width, 16);
+                    let below = borders(&drawn, BELOW);
+                    for (i, said) in below.iter().enumerate() {
+                        assert_eq!(said.starts_with(&format!(" {problem} ")), i == card, "{width}: {below:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_problem_stands_out_and_names_who_uses_the_most() {
+        let (mut ui, now) = started(vec![]);
+        let snapshot = Snapshot { mem_used: 32 * GB, ..reading(vec![]).snapshot.clone() };
+        let apps = vec![app("program:Web Browser", 4300, 2.0)];
+        ui.update(Arc::new(Reading { snapshot, apps }), now);
+        let mut memory = |width| borders(&screen(&mut ui, width, 16), BELOW)[1].clone();
+        assert_eq!(memory(160), " Low on memory  Web Browser 4.2 GB ");
+        assert_eq!(memory(100), " Low on memory ", "a name shows whole or not at all");
+
+        let mut terminal = Terminal::new(TestBackend::new(160, 16)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut ui, &Theme::exact("telltop"))).unwrap();
+        let buffer = terminal.backend().buffer();
+        let row: Vec<&str> = (0..160).map(|x| buffer[(x, 5)].symbol()).collect();
+        let look = |what: &str| {
+            let at = (0..160).find(|x| row[*x..].concat().starts_with(what)).unwrap();
+            let cell = &buffer[(at as u16, 5)];
+            (cell.fg, cell.modifier)
+        };
+        assert_ne!(look("Low on memory"), look("Web Browser"));
+        let corners = [0, 80, 120].map(|x| buffer[(x, 0)].fg);
+        let usual = [Tone::Cpu, Tone::Memory, Tone::Disk].map(|tone| Theme::exact("telltop").border(tone).fg.unwrap());
+        assert_eq!([corners[0], corners[2]], [usual[0], usual[2]]);
+        assert_ne!(corners[1], usual[1], "the whole card lights up");
+    }
+
+    #[test]
+    fn a_card_names_who_keeps_its_resource_busy() {
+        let (mut ui, now) = started(vec![]);
+        let calm = || reading(vec![]).snapshot.clone();
+        let who = |name: &str, cpu: f64, uses: Uses| App { uses, ..app(&format!("program:{name}"), 9, cpu) };
+        let apps = |share: f64| {
+            vec![
+                who("Compiler", 30.0 * share, Uses::default()),
+                who("Game", 0.0, Uses { gpu: 60.0 * share, ..Uses::default() }),
+                who("Backup tool", 0.0, Uses { disk: 50.0 * MB * share, ..Uses::default() }),
+                who("Browser", 0.0, Uses { net: 4.0 * MB * share, ..Uses::default() }),
+            ]
+        };
+        let busy = || Snapshot {
+            cpu: 40.0,
+            gpu: Some(80.0),
+            disk: 60.0 * MB,
+            disk_read: 10.0 * MB,
+            disk_write: 50.0 * MB,
+            net: 5.0 * MB,
+            net_in: 4.0 * MB,
+            net_out: 1.0 * MB,
+            ..calm()
+        };
+        let mut show = |snapshot: Snapshot, apps: Vec<App>, width: u16| {
+            ui.update(Arc::new(Reading { snapshot, apps }), now);
+            screen(&mut ui, width, 24)
+        };
+        let speeds = |text: &str| {
+            let line = text.lines().find(|line| line.contains("↓") && !line.contains('╯')).expect(text);
+            line.trim_end_matches(['"', '│', ' ']).rsplit_once("│ ").unwrap().1.to_string()
+        };
+
+        let text = show(busy(), apps(1.0), 100);
+        assert_eq!(borders(&text, BELOW), [" Compiler 30%  GPU: Game 60% ", "", " Net ↓4 ↑1  Browser "]);
+        assert_eq!(speeds(&text), "↑10 ↓50  Backup tool", "the name says more than the decimals");
+        let text = show(busy(), apps(1.0), 60);
+        assert_eq!(borders(&text, BELOW), [" Compiler 30% ", "", " Net ↓4.0 ↑1.0 "], "only what fits whole");
+        assert_eq!(speeds(&text), "↑10.0 ↓50.0");
+        let text = show(busy(), apps(0.4), 100);
+        assert_eq!(borders(&text, BELOW), ["", "", " Net ↓4.0 ↑1.0 MB/s "], "none of them is half of it");
+        assert_eq!(speeds(&text), "↑ 10.0  ↓ 50.0 MB/s");
+        let text = show(calm(), apps(1.0), 100);
+        assert_eq!(borders(&text, BELOW), ["", "", " Net ↓0.0 ↑0.0 MB/s "], "nothing is busy");
     }
 
     #[test]
@@ -1715,8 +1806,10 @@ pub mod tests {
         terminal.draw(|frame| draw(frame, &mut ui, &Theme::plain())).unwrap();
         let buffer = terminal.backend().buffer();
         let dim = |x, y| buffer[(x, y)].modifier.contains(ratatui::style::Modifier::DIM);
-        assert!(dim(0, 1), "the border");
-        assert_eq!((buffer[(2, 1)].symbol(), dim(2, 1)), ("C", false), "CPU");
+        assert!(dim(0, 0), "the border");
+        for (x, letter) in [(2, "C"), (52, "M"), (77, "D")] {
+            assert_eq!((buffer[(x, 0)].symbol(), dim(x, 0)), (letter, false), "CPU, memory and disk");
+        }
         assert_eq!((buffer[(2, 23)].symbol(), dim(2, 23)), ("E", false), "Enter");
     }
 
@@ -1742,9 +1835,9 @@ pub mod tests {
         full.disks = vec![crate::collect::Disk { mount: "/".into(), total: 100, used: 100 }];
         ui.update(Arc::new(Reading { snapshot: full, apps: vec![] }), now);
         let theme = Theme::exact("telltop");
-        let newest_column = Rect::new(30, 2, 1, 8);
+        let newest_column = Rect::new(30, 1, 1, 8);
         assert_eq!(colours(&mut ui, &theme, newest_column, is_dots).len(), 4, "CPU graph");
-        let first_disk = Rect::new(107, 2, 30, 1);
+        let first_disk = Rect::new(107, 1, 30, 1);
         assert_eq!(colours(&mut ui, &theme, first_disk, |s| s == "■").len(), 4, "disk meter");
     }
 
@@ -1792,7 +1885,7 @@ pub mod tests {
         assert_eq!(border(0.1, 2.6, 60), " Net ↓0.1 ↑2.6 ", "the disk above has the unit");
         assert_eq!(border(112.4, 12.6, 60), " Net ↓112 ↑12.6 ");
         assert_eq!(border(98.7, 1012.6, 60), " Net ↓99 ↑1013 ");
-        let title = |ui: &mut Ui, width| screen(ui, width, 24).lines().nth(1).unwrap().to_string();
+        let title = |ui: &mut Ui, width| screen(ui, width, 24).lines().next().unwrap().to_string();
         assert!(title(&mut ui, 100).contains("╭ Disk and network ─"), "{}", title(&mut ui, 100));
         assert!(title(&mut ui, 60).contains("╭ Disk ─"), "not cut: {}", title(&mut ui, 60));
     }
@@ -1989,9 +2082,7 @@ pub mod tests {
             for key in [text.key_details, text.key_diagnose, text.key_close, text.key_menu] {
                 assert!(list.contains(key), "{}: {key} missing in\n{list}", text.tag);
             }
-            let slow = format!("{} {}", text.disk_slow, text.disk_wait);
-            assert!(slow.chars().count() <= 57, "{}: {slow}", text.tag);
-            for title in [text.what, text.weight, text.high, text.fine, text.net] {
+            for title in [text.what, text.weight, text.high, text.net] {
                 assert!(list.contains(title), "{}: {title} missing in\n{list}", text.tag);
             }
             for row in 0..text.option_names.len() {

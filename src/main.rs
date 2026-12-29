@@ -417,8 +417,8 @@ fn once(setup: &Setup) {
     let (reading, labels, _) = look_once(setup);
     let mut out = String::new();
     let text = setup.text();
-    let said = ui::headline(&reading, |app| ui::clean(&labels[&app.id].name), text, usize::MAX);
-    _ = writeln!(out, "{} {}\n", said.lead, said.rest);
+    let said = ui::headline(&reading, |app| ui::clean(&labels[&app.id].name), text);
+    _ = writeln!(out, "{said}\n");
     let Reading { apps, snapshot } = reading;
     let gb = |bytes: u64| format!("{:.1}", bytes as f64 / (1u64 << 30) as f64);
     let memory = fill(text.memory_of, &[&gb(snapshot.mem_used), &gb(snapshot.mem_total)]);

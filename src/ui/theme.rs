@@ -229,10 +229,13 @@ impl Theme {
     pub fn accent(&self) -> Style {
         Style::new().fg(self.palette.key)
     }
-    // Text on a border would take the look of the border.
-    pub fn title(&self) -> Style {
+    /// For text on a border, which would take the look of the border.
+    pub fn text(&self) -> Style {
         let text = self.palette.paper.as_ref().map_or(Color::Reset, |paper| paper.text);
-        Style::new().fg(text).add_modifier(Modifier::BOLD).remove_modifier(Modifier::DIM)
+        Style::new().fg(text).remove_modifier(Modifier::DIM)
+    }
+    pub fn title(&self) -> Style {
+        self.text().add_modifier(Modifier::BOLD)
     }
     pub fn dim(&self) -> Style {
         match &self.palette.paper {

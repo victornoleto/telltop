@@ -117,6 +117,8 @@ pub enum Weight {
 
 /// Percent of the machine from which a program weighs a lot.
 pub const HIGH_CPU: f64 = 15.0;
+/// Percent of the machine from which its CPU is busy enough to say who uses it.
+pub const BUSY_CPU: f64 = 25.0;
 /// Bytes per second from which the network is busy enough to ask who uses it.
 pub const BUSY_NET: f64 = (1 << 20) as f64;
 /// The same for the disks.
@@ -141,7 +143,7 @@ impl App {
         }
     }
 
-    /// Too little to explain anything about the machine. Half of a busy resource is what the sentence on top names.
+    /// Too little to explain anything about the machine. A card names whoever has half of a busy resource.
     pub fn is_light(&self) -> bool {
         let Uses { net, disk, gpu, .. } = self.uses;
         let busy = net >= BUSY_NET / 2.0 || disk >= BUSY_DISK / 2.0 || gpu >= BUSY_GPU / 2.0;
@@ -705,7 +707,7 @@ mod tests {
         };
         assert!(app(0.0, 0.0, 0.0).is_light() && app(0.4, 4.9, 12.4).is_light());
         for busy in [app(0.5, 0.0, 0.0), app(0.0, 5.0, 0.0), app(0.0, 0.0, 12.5)] {
-            assert!(!busy.is_light(), "the sentence on top may name it: {:?}", busy.uses);
+            assert!(!busy.is_light(), "a card may name it: {:?}", busy.uses);
         }
     }
 

@@ -1,10 +1,9 @@
-//! One sentence on how the machine is doing, from numbers alone.
+//! What holds the machine back, and which program to name for it, from numbers alone.
 
-use super::{Reading, fit, size, speed};
+use super::{Reading, size, speed};
 use crate::collect::Snapshot;
-use crate::group::{App, BUSY_DISK, BUSY_GPU, BUSY_NET, Kind};
+use crate::group::{App, BUSY_CPU, BUSY_DISK, BUSY_GPU, BUSY_NET, Kind};
 use crate::text::{Text, fill};
-use ratatui::text::Span;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -14,90 +13,75 @@ pub enum State {
     Cpu,
 }
 
-#[derive(Debug, PartialEq)]
-pub struct Headline {
-    pub state: State,
-    /// Such as `All good.`
-    pub lead: &'static str,
-    pub rest: String,
+/// What a program can use so much of that its name explains the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resource {
+    Memory,
+    Cpu,
+    Gpu,
+    Disk,
+    Network,
 }
 
-/// Something that a program can keep busy.
-struct Resource {
-    name: &'static str,
-    in_use: f64,
-    /// From here on it is worth a word.
-    busy: f64,
-    by: fn(&App) -> f64,
-    number: fn(f64) -> String,
-}
-
-/// `name` gives what people call a program.
-pub fn headline(reading: &Reading, name: impl Fn(&App) -> String, t: &Text, width: usize) -> Headline {
-    let s = &reading.snapshot;
+/// The program to name for a resource, and how much of it it uses. Nobody when it is not busy or when many share it.
+pub fn who(reading: &Reading, what: Resource) -> Option<(&App, String)> {
+    let Reading { snapshot: s, apps } = reading;
     let state = state(s);
-    if s.mem_total == 0 {
-        return Headline { state, lead: "", rest: String::new() };
-    }
-    let lead = match state {
-        State::Fine => t.fine,
-        State::Memory => t.memory_short,
-        State::Disk => t.disk_slow,
-        State::Cpu => t.cpu_full,
+    // How much is in use, from where on that is busy, and what a program has of it.
+    let (in_use, busy, by): (f64, f64, fn(&App) -> f64) = match what {
+        // How much of these two each program uses is known, so there is always one that uses the most.
+        Resource::Memory if state == State::Memory => (0.0, 0.0, |app| app.mem as f64),
+        Resource::Memory => return None,
+        Resource::Cpu if state == State::Cpu => (0.0, 0.0, |app| app.cpu),
+        Resource::Cpu => (s.cpu, BUSY_CPU, |app| app.cpu),
+        Resource::Gpu => (s.gpu.unwrap_or(0.0), BUSY_GPU, |app| app.uses.gpu),
+        // A slow disk may move very little.
+        Resource::Disk => (s.disk, if state == State::Disk { 0.0 } else { BUSY_DISK }, |app| app.uses.disk),
+        Resource::Network => (s.net, BUSY_NET, |app| app.uses.net),
     };
-    let columns = |text: &str| Span::raw(text).width();
-    let left = width.saturating_sub(columns(lead) + 1);
-    let most = |app: Option<&App>, value: fn(&App) -> String| {
-        let Some(app) = app else { return String::new() };
-        // A long name is cut, so that the number stays.
-        let around = columns(&fill(t.uses_most, &["", &value(app)]));
-        fill(t.uses_most, &[&fit(&name(app), left.saturating_sub(around)), &value(app)])
+    // The kernel cannot be closed, so its name would not help with memory.
+    let named = apps.iter().filter(|app| what != Resource::Memory || app.kind != Kind::Kernel);
+    let most = named.max_by(|a, b| by(a).total_cmp(&by(b)))?;
+    let its = by(most);
+    let number = match what {
+        Resource::Memory => size(most.mem),
+        Resource::Cpu | Resource::Gpu => format!("{its:.0}%"),
+        Resource::Disk | Resource::Network => speed(its),
     };
-    let cpu = |app: &App| format!("{:.0}%", app.cpu);
-    let busiest = reading.apps.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu));
-    let rest = match state {
-        // The kernel cannot be closed, so its name would not help.
-        State::Memory => {
-            most(reading.apps.iter().filter(|app| app.kind != Kind::Kernel).max_by_key(|app| app.mem), |app| {
-                size(app.mem)
-            })
-        }
-        State::Cpu => most(busiest, cpu),
+    (in_use >= busy && its > 0.0 && its >= in_use / 2.0).then_some((most, number))
+}
+
+/// The same as the cards say, in one line for `--once`. `name` gives what people call a program.
+pub fn headline(reading: &Reading, name: impl Fn(&App) -> String, t: &Text) -> String {
+    let s = &reading.snapshot;
+    let named = |what| who(reading, what).map(|(app, number)| (name(app), number));
+    let most = |what| named(what).map(|(name, number)| fill(t.uses_most, &[&name, &number]));
+    let (lead, rest) = match state(s) {
+        State::Memory => (t.memory_short, most(Resource::Memory).unwrap_or_default()),
+        State::Cpu => (t.cpu_full, most(Resource::Cpu).unwrap_or_default()),
         // Without a name when it is somebody else's, or when nothing moves at all.
-        State::Disk => match explains(&reading.apps, s.disk, |app| app.uses.disk) {
-            Some(app) => most(Some(app), |app| speed(app.uses.disk)),
-            None => t.disk_wait.into(),
-        },
+        State::Disk => (t.disk_slow, most(Resource::Disk).unwrap_or(t.disk_wait.into())),
         State::Fine => {
-            let percent = |percent: f64| format!("{percent:.0}%");
-            let gpu = s.gpu.unwrap_or(0.0);
+            let left = fill(t.memory_left, &[&size(s.mem_total.saturating_sub(s.mem_used))]);
             let resources = [
-                Resource { name: "CPU", in_use: s.cpu, busy: 25.0, by: |app| app.cpu, number: percent },
-                Resource { name: "GPU", in_use: gpu, busy: BUSY_GPU, by: |app| app.uses.gpu, number: percent },
-                Resource { name: t.disk, in_use: s.disk, busy: BUSY_DISK, by: |app| app.uses.disk, number: speed },
-                Resource { name: t.network, in_use: s.net, busy: BUSY_NET, by: |app| app.uses.net, number: speed },
+                ("CPU", Resource::Cpu),
+                ("GPU", Resource::Gpu),
+                (t.disk, Resource::Disk),
+                (t.network, Resource::Network),
             ];
-            let mut said = fill(t.memory_left, &[&size(s.mem_total.saturating_sub(s.mem_used))]);
-            for Resource { name: what, in_use, busy, by, number } in resources {
-                if let Some(app) = explains(&reading.apps, in_use, by).filter(|_| in_use >= busy) {
-                    let longer = format!("{said} {what}: {}, {}.", name(app), number(by(app)));
-                    said = if columns(&longer) <= left { longer } else { said };
-                }
-            }
-            said
+            let busy = resources.into_iter().filter_map(|(what, resource)| {
+                let (name, number) = named(resource)?;
+                Some(format!(" {what}: {name}, {number}."))
+            });
+            (t.fine, busy.fold(left, |said, more| said + &more))
         }
     };
-    Headline { state, lead, rest }
+    format!("{lead}. {rest}")
 }
 
-/// Only a program that is at least half of it is worth a name.
-fn explains(apps: &[App], in_use: f64, by: fn(&App) -> f64) -> Option<&App> {
-    let most = apps.iter().max_by(|a, b| by(a).total_cmp(&by(b)));
-    most.filter(|app| by(app) > 0.0 && by(app) >= in_use / 2.0)
-}
-
-/// The worst comes first, because a machine short of memory also has a slow disk and a busy CPU.
-fn state(s: &Snapshot) -> State {
+/// One problem at a time, the worst first: a machine short of memory also has a slow disk and a busy CPU. A full swap or a
+/// busy CPU is not one while no program waits for it.
+pub fn state(s: &Snapshot) -> State {
     let percent = |part: u64, all: u64| 100.0 * part as f64 / all.max(1) as f64;
     let free = 100.0 - percent(s.mem_used, s.mem_total);
     let swap_is_over = s.swap_total == 0 || percent(s.swap_used, s.swap_total) >= 95.0;
@@ -117,6 +101,7 @@ fn state(s: &Snapshot) -> State {
 mod tests {
     use super::super::tests::app;
     use super::*;
+    use crate::group::Uses;
 
     const GB: u64 = 1 << 30;
     const MB: f64 = 1048576.0;
@@ -125,9 +110,9 @@ mod tests {
     fn free(gb: u64) -> Snapshot {
         Snapshot { mem_total: 100 * GB, mem_used: (100 - gb) * GB, swap_total: 10 * GB, ..Default::default() }
     }
-    fn say(snapshot: Snapshot, apps: Vec<App>, tag: &str, width: usize) -> Headline {
-        let name = |app: &App| app.id.split_once(':').map_or(app.id.clone(), |(_, name)| name.into());
-        headline(&Reading { snapshot, apps }, name, Text::of(tag), width)
+    fn named(snapshot: Snapshot, apps: &[App], what: Resource) -> Option<String> {
+        let reading = Reading { snapshot, apps: apps.to_vec() };
+        who(&reading, what).map(|(app, number)| format!("{} {number}", app.id.trim_start_matches("program:")))
     }
 
     #[test]
@@ -156,7 +141,7 @@ mod tests {
             ("disk and CPU", Snapshot { cpu: 99.0, cpu_pressure: 99.0, io_pressure: 99.0, ..free(60) }, State::Disk),
         ];
         for (what, snapshot, wanted) in cases {
-            assert_eq!(say(snapshot, vec![], "en", 57).state, wanted, "{what}");
+            assert_eq!(state(&snapshot), wanted, "{what}");
         }
     }
 
@@ -164,100 +149,70 @@ mod tests {
     fn a_problem_names_who_uses_the_most() {
         let mut kernel = app("kernel", 90_000, 1.0);
         kernel.kind = Kind::Kernel;
-        let apps = || vec![kernel.clone(), app("program:Browser", 3072, 2.0), app("program:Compiler", 900, 84.4)];
-        let short = say(Snapshot { swap_total: 0, ..free(3) }, apps(), "en", 57);
-        assert_eq!((short.lead, short.rest.as_str()), ("Low on memory.", "Browser uses the most, 3.0 GB."));
-        let full = say(Snapshot { cpu: 97.0, cpu_pressure: 60.0, ..free(60) }, apps(), "en", 57);
-        assert_eq!((full.lead, full.rest.as_str()), ("The CPU is full.", "Compiler uses the most, 84%."));
-        let slow = |by: f64| {
-            let mut apps = apps();
+        let mut apps = vec![kernel, app("program:Browser", 3072, 2.0), app("program:Compiler", 900, 34.4)];
+        let short = Snapshot { swap_total: 0, ..free(3) };
+        assert_eq!(named(short, &apps, Resource::Memory).unwrap(), "Browser 3.0 GB", "the kernel cannot be closed");
+        assert_eq!(named(free(60), &apps, Resource::Memory), None, "there is enough for everybody");
+        let full = Snapshot { cpu: 97.0, cpu_pressure: 60.0, ..free(60) };
+        assert_eq!(named(full, &apps, Resource::Cpu).unwrap(), "Compiler 34%", "also when many share it");
+
+        let mut slow = |disk: f64, by: f64| {
             apps[2].uses.disk = by * MB;
-            let snapshot = Snapshot { io_pressure: 60.0, disk: 3.0 * MB, ..free(60) };
-            let said = say(snapshot, apps, "en", 57);
-            assert_eq!(said.lead, "The disk is slow.");
-            said.rest
+            named(Snapshot { io_pressure: 60.0, disk: disk * MB, ..free(60) }, &apps, Resource::Disk)
         };
-        assert_eq!(slow(1.5), "Compiler uses the most, 1.5 MB/s.");
-        assert_eq!(slow(1.4), "Programs are waiting for it.", "most of it is somebody else's");
-        let stuck = say(Snapshot { io_pressure: 60.0, ..free(60) }, apps(), "en", 57);
-        assert_eq!(stuck.rest, "Programs are waiting for it.", "nothing moves at all");
-        assert_eq!(say(Snapshot { swap_total: 0, ..free(3) }, vec![], "en", 57).rest, "", "nobody to name");
+        assert_eq!(slow(3.0, 1.5).unwrap(), "Compiler 1.5 MB/s", "it may move very little");
+        assert_eq!(slow(3.0, 1.4), None, "most of it is somebody else's");
+        assert_eq!(slow(0.0, 0.0), None, "nothing moves at all");
     }
 
     #[test]
-    fn a_busy_cpu_has_a_name_only_when_one_program_explains_it() {
-        let rest = |cpu: f64, by: f64, width: usize| {
-            say(
-                Snapshot { cpu, ..free(60) },
-                vec![app("program:x", 9, 1.0), app("program:Compiler", 9, by)],
-                "en",
-                width,
-            )
-            .rest
-        };
-        assert_eq!(rest(40.0, 20.0, 57), "60.0 GB of memory left. CPU: Compiler, 20%.");
-        assert_eq!(rest(40.0, 19.0, 57), "60.0 GB of memory left.", "many programs share it");
-        assert_eq!(rest(24.0, 24.0, 57), "60.0 GB of memory left.", "not busy");
-        assert_eq!(rest(40.0, 20.0, 50), "60.0 GB of memory left.", "no room for the whole sentence");
-    }
-
-    #[test]
-    fn a_busy_network_has_a_name_only_when_one_program_explains_it() {
-        let rest = |net: f64, by: f64, width: usize| {
-            let mut downloads = app("program:Browser", 9, 1.0);
-            downloads.uses.net = by * MB;
-            let snapshot = Snapshot { net: net * MB, cpu: 40.0, ..free(60) };
-            say(snapshot, vec![app("program:Compiler", 9, 30.0), downloads], "en", width).rest
-        };
-        let (memory, cpu) = ("60.0 GB of memory left.", "CPU: Compiler, 30%.");
-        assert_eq!(rest(5.0, 2.6, 90), format!("{memory} {cpu} Network: Browser, 2.6 MB/s."));
-        assert_eq!(rest(5.0, 2.4, 90), format!("{memory} {cpu}"), "most of it is somebody else's");
-        assert_eq!(rest(0.9, 0.9, 90), format!("{memory} {cpu}"), "not busy");
-        assert_eq!(rest(5.0, 0.0, 90), format!("{memory} {cpu}"), "a video over QUIC, which nobody can be told by");
-        assert_eq!(rest(5.0, 2.6, 80), format!("{memory} {cpu}"), "no room for the third sentence");
-    }
-
-    #[test]
-    fn a_busy_disk_has_a_name_too() {
-        let mut backup = app("program:Backup", 9, 1.0);
-        backup.uses.disk = 60.0 * MB;
-        let rest = |disk: f64| say(Snapshot { disk: disk * MB, ..free(60) }, vec![backup.clone()], "en", 90).rest;
-        assert_eq!(rest(120.0), "60.0 GB of memory left. Disk: Backup, 60.0 MB/s.");
-        assert_eq!(rest(121.0), "60.0 GB of memory left.");
-        assert_eq!(rest(9.9), "60.0 GB of memory left.", "not busy");
-    }
-
-    #[test]
-    fn a_busy_graphics_card_comes_after_the_cpu() {
-        let mut game = app("program:Game", 9, 20.0);
-        game.uses.gpu = 40.4;
-        let rest =
-            |gpu: Option<f64>, cpu: f64| say(Snapshot { gpu, cpu, ..free(60) }, vec![game.clone()], "en", 90).rest;
-        assert_eq!(rest(Some(80.0), 30.0), "60.0 GB of memory left. CPU: Game, 20%. GPU: Game, 40%.");
-        assert_eq!(rest(Some(81.0), 9.0), "60.0 GB of memory left.", "most of it is somebody else's");
-        assert_eq!(rest(Some(24.0), 9.0), "60.0 GB of memory left.", "not busy");
-        assert_eq!(rest(None, 9.0), "60.0 GB of memory left.");
-    }
-
-    #[test]
-    fn a_long_name_is_cut_and_the_number_stays() {
-        for tag in ["en", "pt-BR", "es"] {
-            let apps = vec![app("program:A very long name of a program", 4300, 84.0)];
-            for (snapshot, number) in [
-                (Snapshot { swap_total: 0, ..free(3) }, "4.2 GB."),
-                (Snapshot { cpu: 97.0, cpu_pressure: 60.0, ..free(60) }, "84%."),
-            ] {
-                let said = say(snapshot, apps.clone(), tag, 57);
-                let line = format!("{} {}", said.lead, said.rest);
-                assert!(line.ends_with(number) && line.contains("A very long") && line.contains('…'), "{line}");
-                assert!(line.chars().count() <= 57, "{line}");
-            }
+    fn what_is_busy_has_a_name_only_when_one_program_explains_it() {
+        let uses = Uses { net: 2.6 * MB, disk: 60.0 * MB, gpu: 40.4, gpu_mem: 0 };
+        let apps = [app("program:Many", 9, 1.0), App { uses, ..app("program:One", 9, 20.0) }];
+        let calm = || free(60);
+        let cpu = |cpu| (Resource::Cpu, Snapshot { cpu, ..calm() });
+        let gpu = |gpu| (Resource::Gpu, Snapshot { gpu: Some(gpu), ..calm() });
+        let disk = |mb: f64| (Resource::Disk, Snapshot { disk: mb * MB, ..calm() });
+        let net = |mb: f64| (Resource::Network, Snapshot { net: mb * MB, ..calm() });
+        for ((what, snapshot), wanted) in [
+            (cpu(40.0), Some("One 20%")),
+            (gpu(80.0), Some("One 40%")),
+            (disk(120.0), Some("One 60.0 MB/s")),
+            (net(5.2), Some("One 2.6 MB/s")),
+            // Most of it is somebody else's.
+            (cpu(41.0), None),
+            (gpu(81.0), None),
+            (disk(121.0), None),
+            (net(5.3), None),
+            // Not busy.
+            (cpu(24.9), None),
+            (gpu(24.9), None),
+            (disk(9.9), None),
+            (net(0.9), None),
+            ((Resource::Gpu, calm()), None),
+        ] {
+            assert_eq!(named(snapshot, &apps, what).as_deref(), wanted, "{what:?}");
         }
+        let unknown = [app("program:Video", 9, 1.0)];
+        let (what, snapshot) = net(5.0);
+        assert_eq!(named(snapshot, &unknown, what), None, "a video over QUIC, which nobody can be told by");
     }
 
     #[test]
-    fn nothing_is_said_before_the_first_reading() {
-        let said = say(Snapshot::default(), vec![], "en", 57);
-        assert_eq!((said.lead, said.rest.as_str()), ("", ""));
+    fn one_line_says_what_the_cards_say() {
+        let uses = Uses { net: 2.6 * MB, gpu: 40.4, ..Default::default() };
+        let apps = [app("program:Compiler", 900, 30.0), App { uses, ..app("program:Browser", 3072, 2.0) }];
+        let say = |snapshot: Snapshot, apps: &[App]| {
+            let name = |app: &App| app.id.trim_start_matches("program:").into();
+            headline(&Reading { snapshot, apps: apps.to_vec() }, name, Text::of("en"))
+        };
+        assert_eq!(say(free(60), &apps), "All good. 60.0 GB of memory left.");
+        assert_eq!(
+            say(Snapshot { cpu: 40.0, gpu: Some(50.0), net: 3.0 * MB, ..free(60) }, &apps),
+            "All good. 60.0 GB of memory left. CPU: Compiler, 30%. GPU: Browser, 40%. Network: Browser, 2.6 MB/s."
+        );
+        assert_eq!(say(Snapshot { swap_total: 0, ..free(3) }, &apps), "Low on memory. Browser uses the most, 3.0 GB.");
+        let slow = Snapshot { io_pressure: 60.0, ..free(60) };
+        assert_eq!(say(slow, &apps), "Slow disk. Programs are waiting for it.");
     }
 }

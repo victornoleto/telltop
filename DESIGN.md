@@ -4,8 +4,8 @@ A tool for daily use. The screen has one job: say what weighs on the machine in 
 
 ## Principles
 
-- **Words first.** A sentence opens the screen. Name and explanation lead each row. PIDs and command lines live in the
-  detail.
+- **Words first.** Name and explanation lead each row, and a problem is written out on the card it is about. PIDs and
+  command lines live in the detail.
 - **Two channels.** Weight is a word and a bar length. The picked item has an arrow. Colour only repeats it: the screen
   must read the same in one colour.
 - **Calm.** Rows do not jump: CPU is averaged over 5 s and the order holds while the user is moving. A time on a row is in
@@ -49,12 +49,13 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
 
 ## Layout
 
-- One sentence on top: how the machine is doing, from numbers alone. A full swap or a busy CPU is not a problem while no
-  program waits for it. A problem looks like a high weight, and it names the program that uses the most.
-- When all is good, the sentence says who keeps something busy: the CPU, the graphics card, a disk, the network, always in
-  this order. Busy is a quarter of the first two, 10 MB/s of a disk and 1 MB/s of the network. A program is named when it
-  is at least half of that, and only while there is room for the whole of it.
-- Cards below it: CPU, memory, disk and network. A history graph takes whatever height is left, so no card has a hole.
+- Cards on top: CPU, memory, disk and network. A history graph takes whatever height is left, so no card has a hole.
+- A problem is a few words on the lower border of its card, as in `Low on memory`, and the whole border lights up. There is
+  one at a time, the worst first: memory, disk, CPU. A full swap or a busy CPU is not a problem while no program waits for
+  it. After the problem comes the program that uses the most.
+- Without a problem, a card names who keeps it busy. Busy is a quarter of the CPU or of the graphics card, 10 MB/s of a
+  disk and 1 MB/s of the network. A program is named when it is at least half of that.
+- Nothing on a card is cut. What has no room is left out whole: decimals first, then the name, the problem never.
 - Apps below, full width. From 150 columns on, the detail of the selected program sits beside the list.
 - With the detail beside it, the list has 34 columns for an explanation. After it, dimmed, comes one remark, the first of
   these that holds: `unused for 5h`, `43% in swap`, or the part or folder with at least 40% of the memory.
