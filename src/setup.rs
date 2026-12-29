@@ -21,7 +21,7 @@ pub fn ask(
     let language = choose(input, output, "Language", languages, usual)?;
 
     let t = Text::of(&language);
-    writeln!(output, "\n{}\n{}\n{}\n", t.setup_intro, t.setup_sent, t.setup_show)?;
+    writeln!(output, "\n{}\n{}\n{}\n{}\n", t.setup_intro, t.setup_sent, t.setup_show, t.setup_update)?;
     let mut providers = vec![(t.setup_off.to_string(), Provider::Off)];
     for provider in Provider::ALL {
         let name = provider.title();
@@ -85,6 +85,7 @@ mod tests {
             let (config, text) = answer(typed, "pt-BR", &["claude"]);
             assert_eq!((config.ai.provider, config.language.as_str()), (Provider::Off, "pt-BR"));
             assert!(text.contains("Sua escolha [1]") && text.contains("--show-prompt"), "{text}");
+            assert!(text.contains("GitHub"), "everything that leaves the machine:\n{text}");
         }
         assert_eq!(answer("", "es-MX", &[]).0.language, "es");
         assert_eq!(answer("", "en-US", &[]).0.language, "en");

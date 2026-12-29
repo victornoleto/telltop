@@ -8,6 +8,7 @@ use crate::ai::Advice;
 use crate::group::{App, HIGH_CPU, Kind, Part, Weight};
 use crate::sensors::Battery;
 use crate::text::{Text, fill};
+use crate::update::{News, PAGE, Way};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Margin, Rect};
 use ratatui::style::Style;
@@ -69,7 +70,7 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
         app_list(frame, main, ui, theme);
     }
     // The options leave the cards alone when there is room below them, because they already show the theme.
-    let place = if matches!(ui.view, View::Options(_)) && main.height >= 14 { main } else { area };
+    let place = if matches!(ui.view, View::Options(_)) && main.height >= 16 { main } else { area };
     if !matches!(ui.view, View::List | View::Detail) {
         place.positions().for_each(|at| theme.fade(&mut frame.buffer_mut()[at]));
     }
@@ -79,6 +80,7 @@ pub fn draw(frame: &mut Frame, ui: &mut Ui, theme: &Theme) {
         View::Options(choosing) => ui.spots = menu::options(frame, place, choosing.row, ui, theme),
         View::Close(closing) => close_dialog(frame, place, closing, ui.text, theme),
         View::Diagnosis(diagnosing) => diagnosis(frame, place, diagnosing, ui, theme),
+        View::Update(updating) => update(frame, place, &updating.news, ui, theme),
         View::List | View::Detail => {}
     }
 }
@@ -425,6 +427,13 @@ impl Columns {
     }
 }
 
+/// As many whole sentences as there is room for, or the start of the first one.
+fn sentences(text: &str, room: usize) -> String {
+    let ends = text.match_indices(". ").map(|(at, _)| at + 1).chain([text.len()]);
+    let whole = ends.filter(|end| text[..*end].chars().count() <= room).last();
+    whole.map_or_else(|| fit(text, room), |end| text[..end].into())
+}
+
 fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
     let total = ui.reading.apps.len();
     let t = ui.text;
@@ -461,11 +470,18 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
         let useful: Vec<_> = all.into_iter().filter(|(key, _)| !(light && *key == "k")).collect();
         keys_within(room, &useful, theme)
     };
-    let title = Line::from(title);
-    let room = room.saturating_sub(title.width() + 3);
+    let mut title = Line::from(title);
+    let beside = |title: &Line| room.saturating_sub(title.width() + 3);
+    let notice = ui.notice().map(|notice| {
+        // It is there for a few seconds, so how many programs there are can wait.
+        if !ui.typing && ui.filter.is_empty() && notice.chars().count() > beside(&title) {
+            title.spans.truncate(1);
+        }
+        Line::from(format!(" {} ", sentences(notice, beside(&title)))).right_aligned()
+    });
     let mut block = card(title, theme.frame()).title_bottom(hints);
-    if let Some(notice) = ui.notice() {
-        block = block.title(Line::from(format!(" {} ", fit(notice, room))).right_aligned());
+    if let Some(notice) = notice {
+        block = block.title(notice);
     }
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
@@ -934,6 +950,38 @@ fn diagnosis(frame: &mut Frame, area: Rect, diagnosing: &Diagnosing, ui: &Ui, th
         }
     };
     popup(frame, area, format!(" {} ", t.diagnosis), lines, &hints, keep, theme);
+}
+
+fn update(frame: &mut Frame, area: Rect, news: &News, ui: &Ui, theme: &Theme) {
+    let width = (area.width as usize).saturating_sub(8).min(60);
+    let text = |text: &str| wrap(text, width).into_iter().map(Line::from).collect::<Vec<_>>();
+    let t = ui.text;
+    let words = news.words(t);
+    let mut lines = text(&words);
+    let hints: &[_] = match (news, ui.way.advice(t)) {
+        (News::Looking | News::Installing(_), _) => &[("Esc", t.key_no_wait)],
+        (News::Newest | News::Failed(_), _) => &[("Esc", t.key_back)],
+        (News::Installed(_), _) => &[("Enter", t.key_reopen), ("Esc", t.key_later)],
+        (News::Out(version), advice) => {
+            let version = version.to_string();
+            if let Some((before, after)) = words.split_once(&version) {
+                let parts = [before.to_string().into(), Span::styled(version, theme.title()), after.to_string().into()];
+                lines = vec![Line::from_iter(parts)];
+            }
+            if let Some((sentence, what)) = advice {
+                lines.push(Line::default());
+                lines.extend(text(sentence));
+                // Never wrapped: a broken command cannot be copied.
+                lines.push(Line::styled(format!("  {what}"), theme.title()));
+            }
+            // A package is on that page too.
+            if ui.way != Way::Package {
+                lines.extend([Line::default(), Line::styled(t.what_changed, theme.dim()), Line::from(PAGE)]);
+            }
+            if advice.is_none() { &[("Enter", t.key_update), ("Esc", t.key_later)] } else { &[("Esc", t.key_back)] }
+        }
+    };
+    popup(frame, area, format!(" {} ", t.option_names[menu::VERSION]), lines, hints, 0..0, theme);
 }
 
 fn help(frame: &mut Frame, area: Rect, t: &Text, theme: &Theme) {

@@ -13,9 +13,9 @@ know, says what each one does, how much it weighs and what you lose by closing i
 curl -fsSL https://raw.githubusercontent.com/victornoleto/telltop/main/install.sh | sh
 ```
 
-It downloads the latest release, checks it and puts one file in `~/.local/bin`, without root. The same line updates it.
-It works on any Linux with cgroup v2, which is every current distribution with systemd, on x86_64 and ARM64. What each
-version brought is in the [changelog](CHANGELOG.md).
+It downloads the latest release, checks it and puts one file in `~/.local/bin`, without root. From then on telltop
+[updates itself](#updates), if you want. It works on any Linux with cgroup v2, which is every current distribution with
+systemd, on x86_64 and ARM64. What each version brought is in the [changelog](CHANGELOG.md).
 
 With Rust 1.94 or newer you can build it instead:
 
@@ -78,11 +78,12 @@ With an AI, press `a` to ask what would make a difference:
 | `?` | help |
 | `q` | quit |
 
-There are two more ways to use it:
+There are three more ways to use it:
 
 ```sh
 telltop --once          # print the list and exit
 telltop --show-prompt   # print exactly what would be sent to the AI, without sending it
+telltop --update        # install the newest version, if this is not it
 ```
 
 ## Options
@@ -92,7 +93,7 @@ closes, `Esc` brings back what you had.
 
 ![The menu, with the telltop logo over the faded screen, and the items options, help and quit](docs/menu.png)
 
-![The options over the list: theme, language, refresh, provider and model](docs/options.png)
+![The options over the list: theme, language, refresh, provider, model and what to do about a new version](docs/options.png)
 
 There are eight themes. Row by row, these are `dracula` and `nord`, `gruvbox` and `tokyo-night`, `mono` and `paper`. The
 other two are `telltop`, the one in most pictures here, and `terminal`, which uses the colours of your terminal.
@@ -104,6 +105,18 @@ No theme says anything by colour alone, and every step of a graph is also lighte
 If the options say that your terminal does not announce exact colours, and you know that it has them, start telltop with
 `COLORTERM=truecolor`. That happens over SSH, which does not pass it on.
 
+## Updates
+
+Once a day, when you open it, telltop asks GitHub which version is the newest. It asks you about each new version once:
+`Enter` installs it, `Esc` leaves things as they are. It downloads the release, checks it and puts it in the place of the
+old one, in one step. Then it can start again as the new version.
+
+To look at any other time, press `u` in the options or run `telltop --update`. The options can also make it install new
+versions by itself, or never look.
+
+A telltop that came from `cargo` or from a package does not touch its own file. It tells you about the new version, and
+what to do.
+
 ## Configuration
 
 The options are saved in `~/.config/telltop/config.toml`. You can edit it too, and your comments stay:
@@ -112,6 +125,7 @@ The options are saved in `~/.config/telltop/config.toml`. You can edit it too, a
 language = "en"      # en, pt-BR or es
 theme = "telltop"
 refresh_ms = 2000
+update = "tell"      # about a new version: tell, install or off
 
 [ai]
 provider = "openrouter"
@@ -159,7 +173,7 @@ knows are not asked about at all.
 
 ### What is sent
 
-Names of programs, services, container images, extensions and scripts, the path of programs installed by the system, and,
+To the AI, when you chose one: names of programs, services, container images, extensions and scripts, the path of programs installed by the system, and,
 for a diagnosis, how much the machine and each program use of memory, CPU, network, disk and graphics card, how long the
 machine waits for them or is slowed by heat, and for how long each program has been running and has been unused. **Never**
 command line arguments, environment variables, the folders that programs work in, their ports, the addresses they connect
@@ -168,6 +182,9 @@ to, where you opened them, container names, window titles or your user, home fol
 
 A script is known by the name of its package, file or folder, so the name of a project can be sent when it is running on
 its own.
+
+To GitHub, once a day: the question which version is the newest, without a word about you, your computer or the version
+that you have. As with any page you open, GitHub sees the address you come from. `update = "off"` stops it.
 
 ## Safety
 

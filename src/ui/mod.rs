@@ -20,9 +20,11 @@ use crate::config::Config;
 use crate::group::{App, Part, Proc};
 use crate::names::Label;
 use crate::text::{Text, fill};
+use crate::update::{News, Version, Way};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -60,6 +62,7 @@ pub enum View {
     Options(Choosing),
     Close(Closing),
     Diagnosis(Diagnosing),
+    Update(Updating),
 }
 
 /// The options, while they are open. What the user picks shows at once, and Esc brings `before` back.
@@ -107,6 +110,16 @@ pub enum Answer {
     Failed(String),
 }
 
+/// The dialog about a new version.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Updating {
+    pub news: News,
+    /// Where Esc leads.
+    back: Box<View>,
+    /// When it starts to listen. A key that is on its way when it opens was not meant for it.
+    from: Instant,
+}
+
 /// What the main loop has to do after an input.
 #[derive(Debug, PartialEq)]
 pub enum Action {
@@ -122,6 +135,12 @@ pub enum Action {
     Save(Box<Config>),
     /// The filter asks for ports. Give who listens right now to `listening`.
     Ports,
+    /// Ask which version is the newest, and give the answer to `news`.
+    AskGithub,
+    /// Put this version in this folder, and tell `news` how it went.
+    Install(Version, PathBuf),
+    /// Start again with this file, which is the new version.
+    Reopen(PathBuf),
 }
 
 #[derive(Default)]
@@ -197,6 +216,10 @@ pub struct Ui {
     /// Short news for the user, and when it goes away.
     notice: Option<(String, Instant)>,
     me: Me,
+    /// Who can update this telltop.
+    pub way: Way,
+    /// The version that took the place of this one, while this one is still open.
+    installed: Option<Version>,
     pub config: Config,
     /// In the language of `config`.
     pub text: &'static Text,
@@ -228,6 +251,8 @@ impl Ui {
             detail_pid: None,
             notice: None,
             me,
+            way: Way::here(),
+            installed: None,
             text: Text::of(&config.language()),
             config,
             questions: 0,
@@ -430,7 +455,10 @@ impl Ui {
             return self.menu_key(key, picked);
         }
         if matches!(self.view, View::Options(_)) {
-            return self.options_key(key);
+            return self.options_key(key, now);
+        }
+        if matches!(self.view, View::Update(_)) {
+            return self.update_key(key, now);
         }
         let page = self.list_area.height.max(2) as isize - 1;
         match key.code {
@@ -496,7 +524,7 @@ impl Ui {
         self.view = View::Options(Choosing { row, before: Box::new(self.config.clone()) });
     }
 
-    fn options_key(&mut self, key: KeyEvent) -> Action {
+    fn options_key(&mut self, key: KeyEvent, now: Instant) -> Action {
         let View::Options(choosing) = &mut self.view else { return Action::None };
         let options = self.text.option_names.len();
         match key.code {
@@ -504,6 +532,7 @@ impl Ui {
             KeyCode::Down | KeyCode::Tab => choosing.row = (choosing.row + 1) % options,
             KeyCode::Left => self.turn(-1),
             KeyCode::Right => self.turn(1),
+            KeyCode::Char('u') => return self.look(now),
             KeyCode::Enter => {
                 let before = choosing.before.clone();
                 self.view = View::List;
@@ -519,6 +548,15 @@ impl Ui {
             _ => {}
         }
         Action::None
+    }
+
+    /// For a new version, because the user asked.
+    fn look(&mut self, now: Instant) -> Action {
+        // Until the user opens telltop again, this one is still the old version.
+        let news = self.installed.map_or(News::Looking, News::Installed);
+        let action = if news == News::Looking { Action::AskGithub } else { Action::None };
+        self.view = View::Update(Updating { news, back: Box::new(self.view.clone()), from: now });
+        action
     }
 
     /// Changes the picked option.
@@ -540,7 +578,7 @@ impl Ui {
     pub fn mouse(&mut self, mouse: MouseEvent, now: Instant) -> Action {
         let click = mouse.kind == MouseEventKind::Down(MouseButton::Left);
         if click && matches!(self.view, View::Menu(_) | View::Options(_)) {
-            return self.click(mouse.column, mouse.row);
+            return self.click(mouse.column, mouse.row, now);
         }
         match mouse.kind {
             MouseEventKind::ScrollUp => self.step(-3, now),
@@ -563,12 +601,15 @@ impl Ui {
     }
 
     /// On the menu or the options.
-    fn click(&mut self, column: u16, row: u16) -> Action {
+    fn click(&mut self, column: u16, row: u16, now: Instant) -> Action {
         let Some(at) = self.spots.iter().position(|spot| spot.contains((column, row).into())) else {
             return Action::None;
         };
         if matches!(self.view, View::Menu(_)) {
             return self.menu_item(at);
+        }
+        if at == menu::VERSION && column >= self.spots[at].x + menu::LOOK_AT {
+            return self.look(now);
         }
         let left = self.spots[at].x + menu::VALUE_AT;
         if let View::Options(choosing) = &mut self.view {
@@ -606,7 +647,12 @@ impl Ui {
         match self.view {
             View::List => {}
             View::Detail => return self.step_process(by),
-            View::Help(_) | View::Menu(_) | View::Options(_) | View::Close(_) | View::Diagnosis(_) => return,
+            View::Help(_)
+            | View::Menu(_)
+            | View::Options(_)
+            | View::Close(_)
+            | View::Diagnosis(_)
+            | View::Update(_) => return,
         }
         let Some(last) = self.rows.len().checked_sub(1) else { return };
         let at = self.selected.as_ref().and_then(|id| self.rows.iter().position(|row| row == id)).unwrap_or(0);
@@ -687,6 +733,59 @@ impl Ui {
         Action::None
     }
 
+    /// What GitHub or the installer said.
+    pub fn news(&mut self, news: News, now: Instant) {
+        if let News::Installed(version) = news {
+            self.installed = Some(version);
+        }
+        if let View::Update(updating) = &mut self.view {
+            // Whatever the dialog is not waiting for came too late.
+            let waiting = match updating.news {
+                News::Looking => true,
+                News::Installing(_) => matches!(news, News::Installed(_) | News::Failed(_)),
+                _ => false,
+            };
+            if waiting {
+                updating.news = news;
+            }
+        } else if matches!(news, News::Out(_)) && self.is_untouched() {
+            let from = now + Duration::from_millis(500);
+            self.view = View::Update(Updating { news, back: Box::new(View::List), from });
+        } else if news != News::Newest {
+            self.notify(news.words(self.text), now);
+        }
+    }
+
+    /// The list is on the screen, and the user did nothing with it so far.
+    fn is_untouched(&self) -> bool {
+        self.view == View::List && self.filter.is_empty() && !self.typing && !self.moved
+    }
+
+    fn update_key(&mut self, key: KeyEvent, now: Instant) -> Action {
+        let View::Update(updating) = &mut self.view else { return Action::None };
+        if now < updating.from {
+            return Action::None;
+        }
+        match (key.code, &updating.news, &self.way) {
+            (KeyCode::Enter, News::Out(version), Way::Itself(folder)) => {
+                let version = *version;
+                updating.news = News::Installing(version);
+                return Action::Install(version, folder.clone());
+            }
+            (KeyCode::Enter, News::Installed(_), Way::Itself(folder)) => return Action::Reopen(folder.join("telltop")),
+            (KeyCode::Char('q'), ..) => return Action::Quit,
+            (KeyCode::Esc, news, way) => {
+                let later = matches!((news, way), (News::Out(_), Way::Itself(_))) && *updating.back == View::List;
+                self.view = *updating.back.clone();
+                if later {
+                    self.notify(self.text.update_later.into(), now);
+                }
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
     pub fn notify(&mut self, text: String, now: Instant) {
         self.notice = Some((text, now + NOTICE));
     }
@@ -758,7 +857,7 @@ pub fn processes(count: usize, text: &Text) -> String {
 pub mod tests {
     use super::*;
     use crate::ai::Advice;
-    use crate::config::Provider;
+    use crate::config::{Provider, Update};
     use crate::group::{Kind, Uses};
     use crate::sensors::Battery;
     use ratatui::buffer::{Buffer, Cell};
@@ -2159,25 +2258,26 @@ pub mod tests {
         assert_ne!(before[(2, 10)].fg, after[(2, 10)].fg, "the title of the list");
     }
 
+    /// The lines between the borders of the dialog with this title.
+    fn inside(text: &str, title: &str) -> Vec<String> {
+        let lines: Vec<Vec<char>> = text.lines().map(|line| line.chars().collect()).collect();
+        let wanted: Vec<char> = format!("╭{title}").chars().collect();
+        let start = |line: &Vec<char>| line.windows(wanted.len()).position(|part| part == wanted);
+        let (y, x) = lines.iter().enumerate().find_map(|(y, line)| Some((y, start(line)?))).expect(text);
+        let end = x + lines[y][x..].iter().position(|c| *c == '╮').unwrap();
+        let rows = lines[y + 1..].iter().take_while(|line| line[x] != '╰');
+        rows.map(|line| line[x + 1..end].iter().collect()).collect()
+    }
+
     #[test]
     fn a_dialog_has_room_around_its_text_when_the_screen_has_it() {
         for key in &DIALOGS[..3] {
             let (mut ui, now) = started(vec![app("program:a", 4000, 0.0)]);
             press(&mut ui, *key, now);
-            let inside = |ui: &mut Ui, width: u16, height: u16| -> Vec<String> {
+            let titles = [" Help ", " Close a? ", " How the machine is doing "];
+            let inside = |ui: &mut Ui, width: u16, height: u16| {
                 let text = screen(ui, width, height);
-                let title = [" Help ", " Close a? ", " How the machine is doing "]
-                    .into_iter()
-                    .find(|title| text.contains(&format!("╭{title}─")))
-                    .expect(&text);
-                let lines: Vec<Vec<char>> = text.lines().map(|line| line.chars().collect()).collect();
-                let wanted: Vec<char> = format!("╭{title}").chars().collect();
-                let (y, x) = (0..lines.len())
-                    .find_map(|y| Some((y, lines[y].windows(wanted.len()).position(|w| w == wanted)?)))
-                    .unwrap();
-                let end = (x + 1..lines[y].len()).find(|x| lines[y][*x] == '╮').unwrap();
-                let rows = lines[y + 1..].iter().take_while(|line| line[x] != '╰');
-                rows.map(|line| line[x + 1..end].iter().collect()).collect()
+                inside(&text, titles.into_iter().find(|title| text.contains(&format!("╭{title}─"))).expect(&text))
             };
             let roomy = inside(&mut ui, 100, 30);
             assert_eq!((roomy[0].trim(), roomy.last().unwrap().trim()), ("", ""), "above and below:\n{roomy:#?}");
@@ -2257,7 +2357,9 @@ pub mod tests {
         ui.config.ai.provider = Provider::ClaudeCli;
         ui.config.ai.model = Some("claude-haiku-5-5".into());
         let start = ui.config.clone();
-        for (row, values) in [(menu::THEME, 8), (menu::LANGUAGE, 3), (menu::REFRESH, 6), (menu::MODEL, 4)] {
+        for (row, values) in
+            [(menu::THEME, 8), (menu::LANGUAGE, 3), (menu::REFRESH, 6), (menu::MODEL, 4), (menu::VERSION, 3)]
+        {
             ui.open_options(row);
             let mut seen = vec![ui.config.clone()];
             for _ in 1..values {
@@ -2338,6 +2440,251 @@ pub mod tests {
         screen(&mut ui, 100, 30);
         let quit = ui.spots[2];
         assert_eq!(click(&mut ui, quit.x + 4, quit.y), Action::Quit);
+    }
+
+    /// A list, a version that is not out yet, and a telltop that may replace its own file.
+    fn outdated() -> (Ui, Instant, Version) {
+        let (mut ui, now) = started(vec![app("program:a", 4000, 0.0), app("program:b", 3000, 0.0)]);
+        ui.way = Way::Itself("/home/ana/bin".into());
+        (ui, now, Version::parse("900.0.0").unwrap())
+    }
+    const LATER: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn a_new_version_asks_in_front_of_the_list() {
+        let (mut ui, now, new) = outdated();
+        ui.news(News::Out(new), now);
+        let text = screen(&mut ui, 80, 24);
+        let this = env!("CARGO_PKG_VERSION");
+        let out = format!("Version 900.0.0 is out. You have {this}.");
+        for wanted in ["╭ New version ─", &out, crate::update::PAGE, "Enter update", "Esc not now"] {
+            assert!(text.contains(wanted), "{wanted:?} missing in\n{text}");
+        }
+        let theme = Theme::named("telltop");
+        let cells = drawn(&mut ui, &theme, 80, 24);
+        let bold = cells.content().iter().filter(|cell| cell.modifier.contains(Modifier::BOLD));
+        let bold: String = bold.map(|cell| cell.symbol()).collect();
+        assert!(bold.contains("900.0.0") && !bold.contains(this), "the new number stands out: {bold}");
+        let soon = now + Duration::from_millis(200);
+        assert_eq!(press(&mut ui, KeyCode::Enter, soon), Action::None, "meant for the list, which was there just now");
+        let now = now + LATER;
+        assert_eq!(press(&mut ui, KeyCode::Enter, now), Action::Install(new, "/home/ana/bin".into()));
+        assert!(screen(&mut ui, 80, 24).contains("Installing version 900.0.0…"));
+        assert_eq!(press(&mut ui, KeyCode::Enter, now), Action::None, "once is enough");
+        ui.news(News::Installed(new), now);
+        let text = screen(&mut ui, 80, 24);
+        assert!(text.contains("Version 900.0.0 is installed.") && text.contains("Enter reopen now"), "{text}");
+        assert_eq!(press(&mut ui, KeyCode::Enter, now), Action::Reopen("/home/ana/bin/telltop".into()));
+    }
+
+    #[test]
+    fn not_now_says_where_to_find_it_later() {
+        let (mut ui, now, new) = outdated();
+        ui.news(News::Out(new), now);
+        assert_eq!(press(&mut ui, KeyCode::Esc, now + LATER), Action::None);
+        assert_eq!((&ui.view, ui.notice()), (&View::List, Some("To update later: options, New version")));
+    }
+
+    #[test]
+    fn a_new_version_does_not_interrupt() {
+        for keys in ["j/", "/a"] {
+            let (mut ui, now, new) = outdated();
+            keys.chars().for_each(|key| _ = press(&mut ui, KeyCode::Char(key), now));
+            let before = ui.view.clone();
+            ui.news(News::Out(new), now);
+            assert_eq!(ui.view, before, "{keys}");
+            let this = env!("CARGO_PKG_VERSION");
+            assert_eq!(ui.notice(), Some(format!("Version 900.0.0 is out. You have {this}.").as_str()));
+        }
+        for key in [KeyCode::Down, KeyCode::Enter, KeyCode::Esc, KeyCode::Char('?'), KeyCode::Char('k')] {
+            let (mut ui, now, new) = outdated();
+            press(&mut ui, key, now);
+            let before = ui.view.clone();
+            ui.news(News::Out(new), now);
+            assert_eq!(ui.view, before, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn cargo_and_packages_keep_their_own_way_to_update() {
+        for (way, wanted) in
+            [(Way::Cargo, "cargo install --locked telltop"), (Way::Package, "installed for the whole system")]
+        {
+            let (mut ui, now, new) = outdated();
+            ui.way = way;
+            ui.news(News::Out(new), now);
+            for (width, height) in [(60, 16), (100, 30)] {
+                let text = screen(&mut ui, width, height);
+                assert!(text.contains(wanted), "{text}");
+                assert_eq!(text.matches(crate::update::PAGE).count(), 1, "{text}");
+                assert!(!text.contains("Enter update"), "{text}");
+            }
+            assert_eq!(press(&mut ui, KeyCode::Enter, now + LATER), Action::None);
+            press(&mut ui, KeyCode::Esc, now + LATER);
+            assert_eq!((&ui.view, ui.notice()), (&View::List, None), "the options could not do it either");
+        }
+    }
+
+    #[test]
+    fn the_options_look_for_a_new_version_at_once() {
+        let (mut ui, now, new) = outdated();
+        for row in 0..ui.text.option_names.len() {
+            ui.open_options(row);
+            let text = screen(&mut ui, 60, 16);
+            let line = text.lines().find(|line| line.contains("New version")).unwrap();
+            assert!(line.contains("‹ tell me ›") && line.contains("u look now"), "{text}");
+            assert_eq!(press(&mut ui, KeyCode::Char('u'), now), Action::AskGithub);
+            press(&mut ui, KeyCode::Esc, now);
+            press(&mut ui, KeyCode::Esc, now);
+        }
+        ui.open_options(menu::VERSION);
+        press(&mut ui, KeyCode::Right, now);
+        let options = ui.view.clone();
+        press(&mut ui, KeyCode::Char('u'), now);
+        assert!(screen(&mut ui, 80, 24).contains("Asking GitHub which version is the newest…"));
+        ui.news(News::Newest, now);
+        assert!(screen(&mut ui, 80, 24).contains("You have the newest version, "));
+        press(&mut ui, KeyCode::Esc, now);
+        assert_eq!((&ui.view, ui.config.update), (&options, Update::Install), "with what was not saved yet");
+
+        press(&mut ui, KeyCode::Char('u'), now);
+        ui.news(News::Failed("could not connect to github.com".into()), now);
+        assert!(screen(&mut ui, 80, 24).contains("The update failed: could not connect to github.com."));
+        press(&mut ui, KeyCode::Esc, now);
+        press(&mut ui, KeyCode::Char('u'), now);
+        ui.news(News::Out(new), now);
+        assert_eq!(
+            press(&mut ui, KeyCode::Enter, now),
+            Action::Install(new, "/home/ana/bin".into()),
+            "no need to wait"
+        );
+    }
+
+    #[test]
+    fn a_click_tells_the_value_from_the_key_beside_it() {
+        let (mut ui, now, _) = outdated();
+        ui.open_options(menu::THEME);
+        let text = screen(&mut ui, 80, 24);
+        let (y, line) = text.lines().enumerate().find(|(_, line)| line.contains("New version")).unwrap();
+        let at = |part: &str| line[..line.find(part).unwrap()].chars().count() as u16;
+        let click = |ui: &mut Ui, column| {
+            let kind = MouseEventKind::Down(MouseButton::Left);
+            ui.mouse(MouseEvent { kind, column, row: y as u16, modifiers: KeyModifiers::NONE }, now)
+        };
+        assert_eq!(click(&mut ui, at("tell me")), Action::None);
+        assert_eq!(ui.config.update, Update::Install);
+        assert_eq!(click(&mut ui, at("look now")), Action::AskGithub);
+        assert_eq!(ui.config.update, Update::Install, "that was not about the value");
+    }
+
+    #[test]
+    fn what_was_installed_does_not_install_again() {
+        let (mut ui, now, new) = outdated();
+        // By itself, or after the user left the dialog.
+        ui.news(News::Installed(new), now);
+        ui.open_options(menu::VERSION);
+        assert_eq!(press(&mut ui, KeyCode::Char('u'), now), Action::None);
+        assert!(screen(&mut ui, 80, 24).contains("Version 900.0.0 is installed."));
+        assert_eq!(press(&mut ui, KeyCode::Enter, now), Action::Reopen("/home/ana/bin/telltop".into()));
+    }
+
+    #[test]
+    fn what_comes_after_the_user_left_is_only_a_notice() {
+        let this = env!("CARGO_PKG_VERSION");
+        for (news, wanted) in [
+            (
+                News::Installed(Version::parse("900.0.0").unwrap()),
+                "Version 900.0.0 is installed. Reopen telltop to use it.",
+            ),
+            (
+                News::Failed("the download is damaged, try again".into()),
+                "The update failed: the download is damaged, try again.",
+            ),
+        ] {
+            let (mut ui, now, new) = outdated();
+            ui.news(News::Out(new), now);
+            press(&mut ui, KeyCode::Enter, now + LATER);
+            press(&mut ui, KeyCode::Esc, now + LATER);
+            assert_eq!(ui.view, View::List);
+            ui.news(news, now + LATER);
+            assert_eq!((&ui.view, ui.notice()), (&View::List, Some(wanted)));
+        }
+        let (mut ui, now, _) = outdated();
+        ui.news(News::Newest, now);
+        assert_eq!((&ui.view, ui.notice()), (&View::List, None), "{this} is no news");
+    }
+
+    #[test]
+    fn news_about_a_version_is_not_cut_in_any_language() {
+        for text in Text::ALL {
+            let (mut ui, now, new) = outdated();
+            ui.config.language = text.tag.into();
+            ui.text = text;
+            press(&mut ui, KeyCode::Down, now);
+            let title = |ui: &mut Ui, width, height| {
+                let text = screen(ui, width, height);
+                text.lines().find(|line| line.contains(&format!("╭ {} ", ui.text.apps))).unwrap().to_string()
+            };
+            for news in [News::Out(new), News::Installed(new)] {
+                ui.news(news.clone(), now);
+                let words = news.words(text);
+                assert!(title(&mut ui, 80, 24).contains(&words), "{words}");
+                let first = &words[..=words.find(". ").unwrap()];
+                let small = title(&mut ui, 60, 16);
+                assert!(small.contains(first) && !small.contains('…'), "{small}");
+            }
+            ui.notify(text.update_later.into(), now);
+            assert!(title(&mut ui, 60, 16).contains(text.update_later), "{}", text.tag);
+            assert!(!title(&mut ui, 60, 16).contains('…'));
+        }
+    }
+
+    #[test]
+    fn news_leaves_the_filter_in_place() {
+        let (mut ui, now) = started(vec![app("program:a", 4000, 0.0), app("program:b", 3000, 0.0)]);
+        "/a".chars().for_each(|key| _ = press(&mut ui, KeyCode::Char(key), now));
+        ui.notify("A text that is much longer than the room that is left beside the filter".into(), now);
+        let text = screen(&mut ui, 60, 16);
+        assert!(text.contains("2 of 2 match “a▏”") && text.contains("A text"), "{text}");
+    }
+
+    #[test]
+    fn a_late_answer_does_not_take_the_place_of_a_newer_one() {
+        let (mut ui, now, new) = outdated();
+        ui.news(News::Out(new), now);
+        press(&mut ui, KeyCode::Enter, now + LATER);
+        ui.news(News::Out(new), now + LATER);
+        assert!(screen(&mut ui, 80, 24).contains("Installing version 900.0.0…"));
+        ui.news(News::Installed(new), now + LATER);
+        ui.news(News::Newest, now + LATER);
+        assert_eq!(press(&mut ui, KeyCode::Enter, now + LATER), Action::Reopen("/home/ana/bin/telltop".into()));
+    }
+
+    #[test]
+    fn no_hint_of_the_options_is_cut() {
+        for text in Text::ALL {
+            let (mut ui, now, _) = outdated();
+            ui.config.language = text.tag.into();
+            ui.text = text;
+            for way in [Way::Itself("/home/ana/bin".into()), Way::Cargo] {
+                ui.way = way;
+                for row in 0..text.option_names.len() {
+                    ui.open_options(row);
+                    for _ in 0..8 {
+                        press(&mut ui, KeyCode::Right, now);
+                        // The language is the one under test, whatever the row is about.
+                        ui.text = text;
+                        let shown = |ui: &mut Ui, width, height| {
+                            let lines = inside(&screen(ui, width, height), &format!(" {} ", text.options));
+                            lines.join(" ").split_whitespace().map(String::from).collect::<Vec<_>>()
+                        };
+                        let small = shown(&mut ui, 60, 16);
+                        assert_eq!(small, shown(&mut ui, 120, 60), "{} {row}", text.tag);
+                    }
+                    press(&mut ui, KeyCode::Esc, now);
+                }
+            }
+        }
     }
 
     /// The smallest screen has room for every word that matters, in every language.

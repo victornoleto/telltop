@@ -17,9 +17,34 @@ pub struct Config {
     pub language: String,
     pub theme: String,
     pub refresh_ms: u64,
+    pub update: Update,
     pub ai: Ai,
     /// What the user changed about each provider.
     pub providers: HashMap<Provider, Source>,
+}
+
+/// What to do about a new version.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Update {
+    #[default]
+    Tell,
+    Install,
+    /// Do not even look.
+    Off,
+}
+
+impl Update {
+    pub const ALL: [Self; 3] = [Self::Tell, Self::Install, Self::Off];
+
+    /// As written in the file.
+    fn id(self) -> &'static str {
+        match self {
+            Self::Tell => "tell",
+            Self::Install => "install",
+            Self::Off => "off",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -156,6 +181,7 @@ impl Default for Config {
             language: String::new(),
             theme: Theme::NAMES[0].into(),
             refresh_ms: 2000,
+            update: Update::default(),
             ai: Ai::default(),
             providers: HashMap::new(),
         }
@@ -263,6 +289,7 @@ fn template() -> String {
 language = "en"   # en, pt-BR or es. With any other, only the explanations are in that language
 theme = "{theme}"   # {themes}
 refresh_ms = 2000
+update = "tell"   # tell, install or off. Once a day, telltop asks GitHub which version is the newest
 
 [ai]
 # off         only the programs that telltop already knows
@@ -330,6 +357,9 @@ pub fn save(file: &Path, before: &Config, config: &Config) -> Result<(), String>
     if before.refresh_ms != config.refresh_ms {
         set(document.as_table_mut(), "refresh_ms", (config.refresh_ms as i64).into());
     }
+    if before.update != config.update {
+        set(document.as_table_mut(), "update", config.update.id().into());
+    }
     if before.ai != config.ai {
         let ai = document.entry("ai").or_insert(toml_edit::table());
         let ai = ai.as_table_like_mut().ok_or_else(|| error(&"[ai] is not a table"))?;
@@ -395,7 +425,7 @@ mod tests {
         assert_eq!(load(&file("missing")), Ok(None));
         let config = read("").unwrap();
         assert_eq!((config.ai.provider, config.refresh_ms), (Provider::Off, 2000), "AI is off unless chosen");
-        assert_eq!(config.theme, "telltop");
+        assert_eq!((config.theme.as_str(), config.update), ("telltop", Update::Tell));
     }
 
     #[test]
@@ -405,6 +435,7 @@ mod tests {
             ("[ai]\nprovder = \"off\"", "provder"),
             ("refresh_ms = 10", "refresh_ms"),
             ("theme = \"nrod\"", "nord"),
+            ("update = \"always\"", "tell"),
             ("[ai]\nprovider = \"custom\"", "base_url"),
             ("[providers.openrouter]\nbase_url = \"http://ai.example.org/v1\"", "https"),
             ("[providers.custom]\nbase_url = \"http://localhost.example.org/v1\"\napi_key_env = \"KEY\"", "https"),
@@ -455,7 +486,8 @@ mod tests {
 
     fn changed(config: &Config) -> Config {
         let ai = Ai { provider: Provider::CodexCli, model: Some("gpt-6-luna".into()) };
-        Config { language: "es".into(), theme: "nord".into(), refresh_ms: 5000, ai, ..config.clone() }
+        let update = Update::Off;
+        Config { language: "es".into(), theme: "nord".into(), refresh_ms: 5000, update, ai, ..config.clone() }
     }
 
     #[test]
@@ -495,7 +527,9 @@ mod tests {
         let config = changed(&Config::default());
         save(&file, &Config::default(), &config).unwrap();
         assert_eq!(load(&file).unwrap().unwrap(), config);
-        assert!(fs::read_to_string(&file).unwrap().contains("# [providers.openrouter]\n# models = ["));
+        let written = fs::read_to_string(&file).unwrap();
+        assert!(written.contains("# [providers.openrouter]\n# models = ["));
+        assert!(written.contains("\nupdate = \"off\"   # "), "where the comment is:\n{written}");
     }
 
     #[test]

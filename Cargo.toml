@@ -10,7 +10,7 @@ repository = "https://github.com/victornoleto/telltop"
 readme = "README.md"
 keywords = ["monitor", "process", "tui", "terminal", "ai"]
 categories = ["command-line-utilities"]
-exclude = ["docs", ".github", "CONTRIBUTING.md", "DESIGN.md", "install.sh"]
+exclude = ["docs", ".github", "CONTRIBUTING.md", "DESIGN.md"]
 
 [dependencies]
 anthropic = { version = "0.5.0", default-features = false, features = ["rustls"] }

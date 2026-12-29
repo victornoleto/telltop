@@ -80,6 +80,8 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
   hides them, and the filter always finds them. One that keeps something else busy has a row of its own.
 - The weight of a program is memory and CPU. What else it uses is one line in its detail, without what would read as zero.
 - Numbers are right-aligned. Units stay with the number, because memory mixes MB and GB.
+- News, such as what was just closed, stands on the upper border of the list for 6 seconds. It may take the place of how
+  many programs there are, and what still has no room is left out by whole sentences.
 - Under 60x16 the screen says which size it needs.
 
 ## Dialogs, menu and options
@@ -91,3 +93,7 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
 - The picked item of the menu has double lines and an arrow.
 - The options sit below the cards, which do not fade, because they already show the theme. A change shows at once.
 - `Enter` saves and closes. `Esc` brings back what there was.
+- A key that belongs to one option stands on its row, as in `u look now`, and works on every row.
+- A new version asks in front of the list, once for each version. It does so only while the user has not touched
+  anything, and is a line on the border otherwise. It does not listen for half a second, because a key that is already on
+  its way was meant for the list.

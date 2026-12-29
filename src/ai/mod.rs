@@ -7,6 +7,7 @@ mod http;
 
 pub use cache::Cache;
 pub use explainer::{BATCH, Explainer};
+pub use http::block_on;
 
 use crate::config::{Connection, Provider};
 use crate::group::{App, BUSY_DISK, BUSY_NET, Kind, Part, Proc};

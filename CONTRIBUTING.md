@@ -32,6 +32,7 @@ The screen never waits for the other two.
 | `src/ui/` | state in `mod.rs`, problems and who is behind them in `headline.rs`, drawing in `draw.rs` and `menu.rs`, colours in `theme.rs` |
 | `src/text.rs` | every text on the screen, by language |
 | `src/config.rs` | the configuration file, the providers and their lists of models |
+| `src/update.rs` | whether there is a newer version, and who may put it in the place of this one |
 
 **Grouping.** The first match wins: kernel threads, container, systemd service, terminal program, desktop app, and the
 group of the parent otherwise. A program started in the terminal of an editor is not the editor. Many desktops open
@@ -54,6 +55,10 @@ never left the machine. Nothing says which part, so nobody is named.
 **Disk.** `/proc/PID/io` for the processes of the user, and `io.stat` for services and containers, only from 10 MB/s on.
 When a process ends, the kernel adds all that it moved to its parent. That is taken off again, or a shell would be blamed
 for the copy that has just ended.
+
+**Updates.** `releases/latest` on GitHub leads to an address with the newest version in it, and that address is the whole
+answer. Installing runs `install.sh`, which is part of the program. `TELLTOP_RELEASES` points both at another place, to
+try it without a release.
 
 **Graphics card.** Intel and AMD cards say in `/proc/PID/fdinfo` for how long each program kept them working. For NVIDIA
 there is `nvidia-smi`, asked every 10 seconds and never while the card sleeps, because a question wakes it up.

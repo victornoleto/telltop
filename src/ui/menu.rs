@@ -2,8 +2,9 @@
 
 use super::draw::{popup, wrap};
 use super::{Theme, Tone, Ui};
-use crate::config::{self, Ai, Config, Provider};
+use crate::config::{self, Ai, Config, Provider, Update};
 use crate::text::{Text, fill};
+use crate::update::Way;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::Style;
@@ -16,8 +17,11 @@ pub const LANGUAGE: usize = 1;
 pub const REFRESH: usize = 2;
 pub const PROVIDER: usize = 3;
 pub const MODEL: usize = 4;
+pub const VERSION: usize = 5;
 /// Columns before the value of an option, to tell a click on `‹` from one on the value.
-pub const VALUE_AT: u16 = 14;
+pub const VALUE_AT: u16 = 16;
+/// Columns before the key that looks for a new version, after the longest value beside it.
+pub const LOOK_AT: u16 = 39;
 
 /// Moves one option to its next or previous value. What `before` had stays among the choices, even when it was
 /// written by hand.
@@ -62,6 +66,7 @@ pub fn turn(config: &mut Config, before: &Config, row: usize, by: isize) {
                 config.ai.model = Some(next(&models, &config.connection().model, by));
             }
         }
+        VERSION => config.update = next(&Update::ALL, &config.update, by),
         _ => {}
     }
 }
@@ -176,14 +181,25 @@ pub fn options(frame: &mut Frame, area: Rect, picked: usize, ui: &Ui, theme: &Th
         format!("{} s", config.refresh_ms as f64 / 1000.0),
         provider_name(config.ai.provider, text).into(),
         if model.is_empty() { "–".into() } else { model.clone() },
+        text.update_values[config.update as usize].into(),
     ];
+
+    let mut hints: Vec<String> = hint(picked, ui, theme).iter().flat_map(|h| wrap(h, width)).collect();
+    // Always the same height, or the panel would jump from option to option.
+    hints.resize(if width < 60 { 4 } else { 3 }, String::new());
+    // Three sections, with a line between them when there is room for it.
+    let gap = if area.height as usize >= values.len() + hints.len() + 8 { vec![Line::default()] } else { Vec::new() };
 
     let mut lines = Vec::new();
     let mut rows = Vec::new();
     for (i, (name, value)) in text.option_names.iter().zip(values).enumerate() {
         match i {
             THEME => lines.push(Line::styled(text.look, theme.dim())),
-            PROVIDER => lines.extend([Line::default(), Line::styled(text.ai, theme.dim())]),
+            PROVIDER | VERSION => {
+                lines.extend(gap.clone());
+                let title = if i == PROVIDER { text.ai } else { concat!("telltop ", env!("CARGO_PKG_VERSION")) };
+                lines.push(Line::styled(title, theme.dim()));
+            }
             _ => {}
         }
         let on = i == picked;
@@ -198,7 +214,7 @@ pub fn options(frame: &mut Frame, area: Rect, picked: usize, ui: &Ui, theme: &Th
             Span::styled(right, mark),
         ]);
         if i == THEME {
-            line.push_span(" ".repeat(30_usize.saturating_sub(line.width())));
+            line.push_span(" ".repeat(32_usize.saturating_sub(line.width())));
             for tone in [Tone::Cpu, Tone::Memory, Tone::Disk] {
                 line.push_span(" ");
                 (0..4).for_each(|step| line.push_span(Span::styled("■", theme.step(tone, f64::from(step) / 4.0))));
@@ -207,14 +223,15 @@ pub fn options(frame: &mut Frame, area: Rect, picked: usize, ui: &Ui, theme: &Th
             let place = fill(text.place, &[&at.to_string(), &Theme::NAMES.len().to_string()]);
             line.push_span(Span::styled(format!("  {place}"), theme.dim()));
         }
+        if i == VERSION {
+            line.push_span(" ".repeat((LOOK_AT as usize).saturating_sub(line.width())));
+            line.extend([Span::styled("u", theme.key()), Span::styled(format!(" {}", text.key_look), theme.dim())]);
+        }
         rows.push(lines.len() as u16);
         lines.push(line);
     }
 
     lines.push(Line::default());
-    let mut hints: Vec<String> = hint(picked, config, text, theme).iter().flat_map(|h| wrap(h, width)).collect();
-    // Always the same height, or the panel would jump from option to option.
-    hints.resize(if width < 60 { 4 } else { 3 }, String::new());
     lines.extend(hints.into_iter().map(|hint| Line::styled(format!("{hint:<width$}"), theme.dim())));
 
     let keys = [("Enter", text.key_save), ("Esc", text.key_cancel), ("←→", text.key_change), ("↑↓", text.key_pick)];
@@ -235,13 +252,19 @@ pub fn provider_name(provider: Provider, text: &Text) -> &'static str {
 }
 
 /// What the picked option means, and whether the provider is ready to be used.
-fn hint(row: usize, config: &Config, text: &Text, theme: &Theme) -> Vec<String> {
+fn hint(row: usize, ui: &Ui, theme: &Theme) -> Vec<String> {
+    let (config, text) = (&ui.config, ui.text);
     match row {
         THEME if theme.name() != config.theme => vec![text.theme_limited.into()],
         THEME => vec![text.theme_hint.into()],
         LANGUAGE => vec![text.language_hint.into()],
         REFRESH => vec![text.refresh_hint.into()],
         MODEL => vec![fill(text.model_hint, &[config.ai.provider.id()])],
+        VERSION => match (config.update, &ui.way) {
+            (Update::Off, _) => vec![text.update_off_hint.into()],
+            (Update::Install, Way::Cargo | Way::Package) => vec![text.update_only_tells.into()],
+            _ => vec![text.update_hint.into()],
+        },
         _ => {
             let to = config.connection();
             let ready = |ready: bool, yes: &str, no: &str, what: &str| {
