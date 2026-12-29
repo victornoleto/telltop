@@ -1,6 +1,6 @@
 //! Closing programs: what may be closed, and how. Nothing here runs without the user's confirmation.
 
-use crate::group::{App, Kind, Proc};
+use crate::group::{App, DESKTOPS, Kind, Proc, container_id};
 use crate::text::{Text, fill};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
@@ -37,8 +37,9 @@ pub struct Me {
     pub uid: u32,
 }
 
-/// Without these the session or the machine goes down. Names are cut at 15 characters, as the kernel does.
-const VITAL: [&str; 24] = [
+/// Without these, or one of `DESKTOPS`, the session or the machine goes down. Names are cut at 15 characters, as the kernel
+/// does.
+pub const VITAL: [&str; 27] = [
     "systemd",
     "(sd-pam)",
     "systemd-logind",
@@ -58,11 +59,15 @@ const VITAL: [&str; 24] = [
     "kwin_x11",
     "plasmashell",
     "ksmserver",
+    // These two may start Plasma through systemd, which leaves nothing below them.
+    "startplasma-way",
+    "startplasma-x11",
     "sddm",
     "lightdm",
-    "sway",
-    "Hyprland",
-    "i3",
+    "lxdm-binary",
+    "greetd",
+    "ly",
+    "ly-dm",
 ];
 
 /// Judges closing a whole app, or only the process `pid` in it. `name` is the container name when there is one.
@@ -77,8 +82,12 @@ pub fn verdict(app: &App, pid: Option<i32>, procs: &[Proc], name: &str, me: Me) 
     if all.iter().any(|p| mine.contains(&p.pid)) {
         return Verdict::Protected(Reason::RunsTelltop);
     }
-    if all.iter().any(|p| VITAL.contains(&p.comm.as_str())) {
-        return Verdict::Protected(Reason::Session);
+    // A container may have a whole system in it, which is not this one.
+    if app.kind != Kind::Container {
+        let vital = vital(procs);
+        if all.iter().any(|p| vital.contains(&p.pid)) {
+            return Verdict::Protected(Reason::Session);
+        }
     }
 
     let both = |tool: &str, what: &str| {
@@ -99,6 +108,13 @@ pub fn verdict(app: &App, pid: Option<i32>, procs: &[Proc], name: &str, me: Me) 
     }
     let targets = |procs: Vec<&Proc>| procs.into_iter().map(|p| Target { pid: p.pid, start: p.start }).collect();
     Verdict::Allowed { first: targets(first), all: targets(all) }
+}
+
+/// What the session needs, and whatever it was started by: `xinit` takes the desktop along when it ends.
+fn vital(procs: &[Proc]) -> HashSet<i32> {
+    let named = |p: &&Proc| VITAL.contains(&p.comm.as_str()) || DESKTOPS.contains(&p.comm.as_str());
+    let here = procs.iter().filter(|p| container_id(&p.cgroup).is_none());
+    here.filter(named).flat_map(|p| ancestors(p.pid, procs)).collect()
 }
 
 /// `pid` itself and everything above it.
@@ -195,10 +211,12 @@ mod tests {
         ]
     }
     fn judge(member: i32, only: Option<i32>, me: Me) -> Verdict {
-        let procs = machine();
-        let apps = group(&procs, &Default::default());
+        judge_in(&machine(), member, only, me)
+    }
+    fn judge_in(procs: &[Proc], member: i32, only: Option<i32>, me: Me) -> Verdict {
+        let apps = group(procs, &Default::default());
         let app = apps.iter().find(|a| a.pids.contains(&member)).unwrap();
-        verdict(app, only, &procs, "shop-db", me)
+        verdict(app, only, procs, "shop-db", me)
     }
     fn target(pid: i32) -> Target {
         Target { pid, start: pid as u64 * 10 }
@@ -232,6 +250,50 @@ mod tests {
             assert!(matches!(judge(pid, None, root), Verdict::Protected(_)), "{what} as root");
         }
         assert!(matches!(judge(400, Some(410), ME), Verdict::Protected(_)), "the shell telltop was started from");
+    }
+
+    /// `startx`, typed on a text screen: nothing here has a unit of systemd.
+    #[test]
+    fn a_light_desktop_is_protected_with_all_that_it_was_started_by() {
+        let session =
+            |pid, ppid, uid, comm: &str| p(pid, ppid, uid, comm, "/user.slice/user-1000.slice/session-2.scope");
+        let mut procs = machine();
+        procs.extend([
+            session(700, 1, 0, "login"),
+            session(701, 700, 1000, "bash"),
+            session(702, 701, 1000, "startx"),
+            session(703, 702, 1000, "xinit"),
+            session(704, 703, 1000, "Xorg"),
+            session(710, 703, 1000, "i3"),
+            session(720, 710, 1000, "i3bar"),
+            session(730, 710, 1000, "dunst"),
+        ]);
+        let session = Verdict::Protected(Reason::Session);
+        for pid in [700, 701, 702, 703, 704, 710] {
+            for only in [None, Some(pid)] {
+                assert_eq!(judge_in(&procs, pid, only, ME), session, "{pid} {only:?}");
+            }
+        }
+        for pid in [720, 730] {
+            assert!(matches!(judge_in(&procs, pid, None, ME), Verdict::Allowed { .. }), "{pid} can be started again");
+        }
+    }
+
+    #[test]
+    fn a_system_inside_a_container_is_not_the_session() {
+        let id = "cd".repeat(32);
+        let mut procs = machine();
+        procs.extend([
+            p(800, 1, 0, "containerd-shim", "/system.slice/containerd.service"),
+            p(801, 800, 0, "systemd", &format!("/system.slice/docker-{id}.scope/init.scope")),
+            p(802, 801, 0, "dbus-daemon", &format!("/system.slice/docker-{id}.scope/system.slice/dbus.service")),
+        ]);
+        let commands = |pid| match judge_in(&procs, pid, None, ME) {
+            Verdict::Commands(commands) => commands,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(commands(801), ["docker restart shop-db", "docker stop shop-db"]);
+        assert_eq!(commands(800), ["sudo systemctl restart containerd", "sudo systemctl stop containerd"]);
     }
 
     #[test]
