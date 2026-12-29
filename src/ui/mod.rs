@@ -1414,6 +1414,7 @@ pub mod tests {
             gpu: Some(100.0),
             gpu_mem: Some((GB, GB)),
             gpu_temp: Some(100.0),
+            disk_temp: Some(100.0),
             cpu_pressure: 90.0,
             io_pressure: 90.0,
             net_in: 1e12,
@@ -1977,6 +1978,21 @@ pub mod tests {
         let title = |ui: &mut Ui, width| screen(ui, width, 24).lines().next().unwrap().to_string();
         assert!(title(&mut ui, 100).contains("╭ Disk and network ─"), "{}", title(&mut ui, 100));
         assert!(title(&mut ui, 60).contains("╭ Disk ─"), "not cut: {}", title(&mut ui, 60));
+    }
+
+    #[test]
+    fn the_temperature_of_the_disk_stands_beside_its_name() {
+        let (mut ui, now) = started(vec![]);
+        let snapshot = Snapshot { disk_temp: Some(45.85), ..reading(vec![]).snapshot.clone() };
+        ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
+        for (width, title) in [(160, " Disk and network  46°C "), (100, " Disk  46°C "), (60, " Disk  46°C ")] {
+            assert_eq!(borders(&screen(&mut ui, width, 16), ABOVE)[2], title, "{width}");
+        }
+        for text in Text::ALL {
+            ui.text = text;
+            let title = borders(&screen(&mut ui, 60, 16), ABOVE)[2].clone();
+            assert_eq!(title, format!(" {}  46°C ", text.disk), "the network has its name on the lower border");
+        }
     }
 
     #[test]

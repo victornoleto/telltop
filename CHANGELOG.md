@@ -8,6 +8,7 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 
 - **A card for the graphics card.** From 110 columns on it has its own: how busy it is, with whom, its history and how full its memory is. On a narrower screen it stays beside the CPU and in the memory card.
 - **How hot the graphics card is.** NVIDIA, AMD and the Intel cards with a thermometer. One that sleeps is not woken up to ask.
+- **How hot the disk is.** The hottest SSD, beside the name of its card. Hard disks are left out: the question can keep some of them from ever stopping.
 
 ### Changed
 

@@ -3,6 +3,7 @@
 use crate::disk::{self, Activity, Who};
 use crate::gpu::{Graphics, Opening};
 use crate::group::{Cgroups, Proc, Uses, container_id, system_service};
+use crate::sensors::Sensors;
 use crate::sockets::Traffic;
 use procfs::net::{DeviceStatus, dev_status};
 use procfs::process::Stat;
@@ -14,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// Command line, executable, folder and cgroup rarely change, so each process is asked again once every this many samples.
@@ -58,6 +59,8 @@ pub struct Snapshot {
     pub gpu_mem: Option<(u64, u64)>,
     /// Of the hottest graphics card. Nothing while it sleeps, or without a thermometer.
     pub gpu_temp: Option<f64>,
+    /// Of the hottest disk that does not turn.
+    pub disk_temp: Option<f64>,
     /// Share of the time in which some task waited for the resource, 0 to 100. The worse of the last 10 s and the last
     /// minute, so that a problem shows at once and does not come and go.
     pub cpu_pressure: f32,
@@ -129,7 +132,7 @@ pub struct Collector {
     net: Flow,
     traffic: Traffic,
     graphics: Graphics,
-    temp_file: Option<PathBuf>,
+    sensors: Sensors,
     home: String,
 }
 
@@ -181,7 +184,7 @@ impl Collector {
             net: Flow::default(),
             traffic: Traffic::default(),
             graphics: Graphics::new(),
-            temp_file: cpu_temp_file(),
+            sensors: Sensors::new(Path::new("/sys")),
             home: std::env::var("HOME").unwrap_or_default(),
         }
     }
@@ -191,7 +194,8 @@ impl Collector {
         self.last = Some(Instant::now());
         self.sample += 1;
 
-        let mut snapshot = Snapshot { temp: self.temp(), disks: disks(), ..Default::default() };
+        let (temp, disk_temp) = (self.sensors.cpu(), self.sensors.disk());
+        let mut snapshot = Snapshot { temp, disk_temp, disks: disks(), ..Default::default() };
         self.read_cpu(&mut snapshot);
         let disks = whole_disks(procfs::diskstats().unwrap_or_default());
         let disk = self.disk.next(disk_bytes(&disks), elapsed);
@@ -362,11 +366,6 @@ impl Collector {
         snapshot.cpu = snapshot.cores.iter().sum::<f64>() / snapshot.cores.len().max(1) as f64;
         self.cores = now;
     }
-
-    fn temp(&self) -> Option<f64> {
-        let millidegrees: f64 = fs::read_to_string(self.temp_file.as_ref()?).ok()?.trim().parse().ok()?;
-        Some(millidegrees / 1000.0)
-    }
 }
 
 /// Partitions and device-mapper volumes would count the same bytes again.
@@ -507,15 +506,6 @@ fn cgroup_memory(stat: &str) -> u64 {
         .filter(|(key, _)| matches!(*key, "anon" | "shmem"))
         .filter_map(|(_, value)| value.trim().parse::<u64>().ok())
         .sum()
-}
-
-fn cpu_temp_file() -> Option<PathBuf> {
-    fs::read_dir("/sys/class/hwmon").ok()?.flatten().find_map(|entry| {
-        let name = fs::read_to_string(entry.path().join("name")).ok()?;
-        ["coretemp", "k10temp", "zenpower", "cpu_thermal"]
-            .contains(&name.trim())
-            .then(|| entry.path().join("temp1_input"))
-    })
 }
 
 fn disks() -> Vec<Disk> {

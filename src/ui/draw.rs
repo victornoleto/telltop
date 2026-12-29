@@ -338,12 +338,15 @@ fn disk_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let t = ui.text;
     let s = &ui.reading.snapshot;
     let room = area.width as usize - 2;
-    let title = [t.disk_and_net, t.disk].map(|title| Line::styled(title, theme.title()));
+    let temp = s.disk_temp.map(|temp| degrees(temp, Tone::Disk, theme));
+    let names = [t.disk_and_net, t.disk].map(|name| Span::styled(name, theme.title()));
+    let warm = names.clone().map(|name| joined([name].into_iter().chain(temp.clone()), "  "));
+    let titles = warm.into_iter().chain(names.map(Line::from));
     let net = speeds(s.net_in, s.net_out).map(|[received, sent]| format!("{} ↓{received} ↑{sent}", t.net));
     let slow = problem(State::Disk, t.disk_slow, ui, theme);
     let border = border(&slow, Tone::Disk, theme);
     let below = moving(slow, net.into(), user(Resource::Network, ui, theme), theme);
-    let block = card(on_border(title, room), border).title_bottom(on_border(below, room));
+    let block = card(on_border(titles, room), border).title_bottom(on_border(below, room));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
     let width = inner.width as usize;
