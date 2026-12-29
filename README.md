@@ -20,7 +20,7 @@ version brought is in the [changelog](CHANGELOG.md).
 With Rust 1.94 or newer you can build it instead:
 
 ```sh
-cargo install --locked --git https://github.com/victornoleto/telltop
+cargo install --locked telltop
 ```
 
 Then start it:

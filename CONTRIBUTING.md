@@ -91,8 +91,9 @@ missing, and a test finds what does not fit a small screen. The catalogue takes 
 What people notice gets a line in [CHANGELOG.md](CHANGELOG.md), under `Unreleased`, in the words of the screen. An item
 stays on one line, however long, because the page of the version keeps the line breaks.
 
-For a release, `Unreleased` becomes a number and a date, `Cargo.toml` gets the same number, and `main` gets the tag, such
-as `v0.4.0`. The workflow then builds the files and makes the page of the version from its part of the changelog.
+For a release, `Unreleased` becomes a number and a date, `Cargo.toml` gets the same number, and `main` gets the tag, for
+example `v0.4.0`. The workflow then builds the files, makes the page of the version from its part of the changelog and
+sends the version to [crates.io](https://crates.io/crates/telltop).
 
 ## Models
 
