@@ -1049,6 +1049,14 @@ pub mod tests {
             "the use matters most"
         );
         assert_eq!(title(show(100.0, Some(98.0), None, None, 60)), " CPU 100%  98°C ");
+        let hot = |width: u16| {
+            let mut ui = started(vec![]).0;
+            let snapshot = Snapshot { gpu: Some(13.0), gpu_temp: Some(50.0), ..reading(vec![]).snapshot.clone() };
+            ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
+            title(screen(&mut ui, width, 16))
+        };
+        assert_eq!(hot(100), " CPU 12%  58°C  GPU 13%  50°C ");
+        assert_eq!(hot(60), " CPU 12% 58°C GPU 13% ", "its temperature is the first to go");
         for width in [60, 100, 109] {
             let bars = |text: &str| text.lines().filter(|line| line.contains("│ GPU ") && line.contains("■")).count();
             assert_eq!(bars(&show(9.0, None, Some(13.0), None, width)), 0, "it shares the RAM, which has its bar");
@@ -1062,7 +1070,7 @@ pub mod tests {
     fn a_wide_screen_has_a_card_for_the_graphics_card() {
         let (mut ui, now) = started(vec![]);
         let mut show = |gpu: Option<f64>, gpu_mem: Option<(u64, u64)>, width: u16| {
-            let snapshot = Snapshot { gpu, gpu_mem, ..reading(vec![]).snapshot.clone() };
+            let snapshot = Snapshot { gpu, gpu_mem, gpu_temp: Some(71.0), ..reading(vec![]).snapshot.clone() };
             let mut game = app("program:Game", 900, 2.0);
             game.uses.gpu = 60.0;
             ui.update(Arc::new(Reading { snapshot, apps: vec![game] }), now);
@@ -1071,7 +1079,7 @@ pub mod tests {
         for width in [110, 160, 200] {
             let text = show(Some(80.0), Some((2 * GB, 8 * GB)), width);
             let titles = borders(&text, ABOVE);
-            assert_eq!(titles[..2], [" CPU 12%  58°C ", " GPU 80% "], "{width}");
+            assert_eq!(titles[..2], [" CPU 12%  58°C ", " GPU 80%  71°C "], "{width}");
             assert_eq!(borders(&text, BELOW)[..2], ["", " Game 60% "], "{width}");
             let bar = |label: &str| text.lines().any(|line| line.contains(label) && line.contains(" 25% │"));
             assert!(bar("│ Memory ■") && !bar("│ GPU "), "its memory is on its own card:\n{text}");
@@ -1080,6 +1088,20 @@ pub mod tests {
         assert!(!show(Some(80.0), None, 160).contains("│ Memory ■"), "it shares the RAM, which has its card");
         assert_eq!(borders(&show(None, None, 160), ABOVE).len(), 3, "there is none");
         assert_eq!(borders(&show(Some(80.0), None, 109), ABOVE).len(), 3, "there is no room");
+    }
+
+    #[test]
+    fn a_tall_and_wide_screen_has_numbers_for_the_threads() {
+        let (mut ui, now) = started(vec![]);
+        for gpu in [None, Some(13.0)] {
+            let snapshot = Snapshot { gpu, ..reading(vec![]).snapshot.clone() };
+            ui.update(Arc::new(Reading { snapshot, apps: vec![] }), now);
+            for width in [150, 160, 200] {
+                let text = screen(&mut ui, width, 40);
+                assert!(text.contains(" 15 ") && !text.contains("Threads"), "{width}:\n{text}");
+            }
+        }
+        assert!(screen(&mut ui, 110, 40).contains("Threads ▁"), "one bar for each where there is no room");
     }
 
     #[test]
@@ -1391,6 +1413,7 @@ pub mod tests {
         let everything = Snapshot {
             gpu: Some(100.0),
             gpu_mem: Some((GB, GB)),
+            gpu_temp: Some(100.0),
             cpu_pressure: 90.0,
             io_pressure: 90.0,
             net_in: 1e12,
@@ -1896,7 +1919,7 @@ pub mod tests {
         full.disks = vec![crate::collect::Disk { mount: "/".into(), total: 100, used: 100 }];
         ui.update(Arc::new(Reading { snapshot: full, apps: vec![] }), now);
         let theme = Theme::exact("telltop");
-        let newest_column = Rect::new(30, 1, 1, 8);
+        let newest_column = Rect::new(26, 1, 1, 8);
         assert_eq!(colours(&mut ui, &theme, newest_column, is_dots).len(), 4, "CPU graph");
         let first_disk = Rect::new(107, 1, 30, 1);
         assert_eq!(colours(&mut ui, &theme, first_disk, |s| s == "■").len(), 4, "disk meter");

@@ -2,6 +2,7 @@
 
 use crate::group::Proc;
 use crate::names::answer;
+use crate::sensors::{degrees, thermometer};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,8 @@ pub struct Load {
     pub percent: Option<f64>,
     /// Bytes in use and in total, of a card with its own memory. The others use the RAM.
     pub memory: Option<(u64, u64)>,
+    /// In degrees Celsius.
+    pub temp: Option<f64>,
     /// The same by process.
     pub percents: HashMap<i32, f64>,
     pub memories: HashMap<i32, u64>,
@@ -39,8 +42,9 @@ struct Card {
     folder: PathBuf,
     /// Its names in `/dev/dri`.
     nodes: Vec<String>,
-    /// What it last said about itself, and when.
-    busy: Option<(Instant, Option<f64>)>,
+    thermometer: Option<PathBuf>,
+    /// What it last said about itself, and when: how busy it is, and how hot.
+    said: Option<(Instant, [Option<f64>; 2])>,
 }
 
 /// An open file that leads to a card.
@@ -137,10 +141,10 @@ impl Graphics {
             let memory = card.memory().map(|(_, total)| (0, total));
             return Load { percent: known.then_some(0.0), memory, ..Load::default() };
         }
-        let (busy, memory) = (card.busy(), card.memory());
+        let ([busy, temp], memory) = (card.ask(), card.memory());
         let client = |opening: &Opening| Some(((opening.start, opening.pid), opening.client(now)?));
         let clients = holders(openings.into_iter().filter_map(client).collect());
-        Load { memory, ..self.count(index, clients, busy) }
+        Load { memory, temp, ..self.count(index, clients, busy) }
     }
 
     /// `busy` is what the card says about itself.
@@ -174,17 +178,18 @@ impl Card {
         fs::read_to_string(self.folder.join(file)).ok().map(|text| text.trim().to_string())
     }
 
-    /// Only the AMD cards say it.
-    fn busy(&mut self) -> Option<f64> {
-        if let Some((asked, busy)) = self.busy
+    /// How busy it is, which only the AMD cards say, and how hot.
+    fn ask(&mut self) -> [Option<f64>; 2] {
+        if let Some((asked, said)) = self.said
             && asked.elapsed() < LET_SLEEP
             && self.read("power/control").is_some_and(|control| control == "auto")
         {
-            return busy;
+            return said;
         }
         let busy = self.read("gpu_busy_percent").and_then(|percent| percent.parse().ok());
-        self.busy = Some((Instant::now(), busy));
-        busy
+        let said = [busy, self.thermometer.as_deref().and_then(degrees)];
+        self.said = Some((Instant::now(), said));
+        said
     }
 
     /// Bytes in use and in total. Only an AMD card with its own memory says who made it: for the others it is a piece of
@@ -228,7 +233,10 @@ impl Nvidia {
     fn ask(&mut self) {
         let command = self.command.clone();
         let ask = |args: &[&str]| answer(Command::new("timeout").arg("1").args(&command).args(args));
-        let cards = ask(&["--query-gpu=utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"]);
+        let cards = ask(&[
+            "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+            "--format=csv,noheader,nounits",
+        ]);
         let mut loads = cards.map(|cards| read_cards(&cards)).unwrap_or_default();
         if loads.is_empty() {
             *self = Self::default();
@@ -273,7 +281,11 @@ fn cards(root: &Path) -> Vec<Card> {
         let Ok(folder) = fs::canonicalize(root.join(&node).join("device")) else { continue };
         match cards.iter_mut().find(|card| card.folder == folder) {
             Some(card) => card.nodes.push(node),
-            None => cards.push(Card { folder, nodes: vec![node], busy: None }),
+            None => {
+                let mut hwmon = fs::read_dir(folder.join("hwmon")).into_iter().flatten().flatten();
+                let thermometer = hwmon.find_map(|chip| thermometer(&chip.path()));
+                cards.push(Card { folder, nodes: vec![node], thermometer, said: None });
+            }
         }
     }
     cards
@@ -295,7 +307,7 @@ fn holders(clients: Vec<((u64, i32), Client)>) -> Vec<(i32, Client)> {
     held.into_values().map(|((_, pid), client)| (pid, client)).collect()
 }
 
-/// The use of the busiest card, and the memory of the one that has the least left.
+/// The use of the busiest card, the memory of the one that has the least left, and the heat of the hottest one.
 fn sum_up(loads: Vec<Load>) -> Load {
     let full = |load: &Load| load.memory.map(|(used, total)| used as f64 / total.max(1) as f64);
     let most = |of: &dyn Fn(&Load) -> Option<f64>| {
@@ -303,7 +315,8 @@ fn sum_up(loads: Vec<Load>) -> Load {
         known.max_by(|a, b| a.1.total_cmp(&b.1)).map(|(load, _)| load.clone()).unwrap_or_default()
     };
     let (busiest, fullest) = (most(&|load| load.percent), most(&full));
-    Load { memory: fullest.memory, memories: fullest.memories, ..busiest }
+    let temp = loads.iter().filter_map(|load| load.temp).max_by(f64::total_cmp);
+    Load { memory: fullest.memory, memories: fullest.memories, temp, ..busiest }
 }
 
 /// Understands the part of `/proc/PID/fdinfo/FD` that every driver writes in the same way. `now` is in nanoseconds.
@@ -333,13 +346,15 @@ fn read_client(fdinfo: &str, now: u64) -> Option<Client> {
     })
 }
 
-/// One line for each card, such as `47, 1024, 6141`: percent, and MB in use and in total. A card may not say one of them.
+/// One line for each card, such as `47, 1024, 6141, 50`: percent, MB in use and in total, and degrees. A card may not say
+/// one of them.
 fn read_cards(answer: &str) -> Vec<Load> {
     let card = |line: &str| {
         let mut numbers = line.split(',').map(|number| number.trim().parse::<u64>().ok());
         let (percent, used, total) = (numbers.next()?, numbers.next()?, numbers.next()?);
         let memory = used.zip(total).map(|(used, total)| (used << 20, total << 20));
-        Some(Load { percent: percent.map(|percent| percent as f64), memory, ..Load::default() })
+        let temp = numbers.next().flatten().map(|temp| temp as f64);
+        Some(Load { percent: percent.map(|percent| percent as f64), memory, temp, ..Load::default() })
     };
     answer.lines().filter_map(card).collect()
 }
@@ -472,6 +487,7 @@ mod tests {
         let load = |percent: Option<f64>, memory: Option<(u64, u64)>, pid: i32| Load {
             percent,
             memory,
+            temp: (pid != 60).then_some(f64::from(pid)),
             percents: HashMap::from([(pid, 5.0)]),
             memories: HashMap::from([(pid, 9)]),
         };
@@ -479,6 +495,7 @@ mod tests {
             sum_up(vec![load(Some(13.0), None, 60), load(Some(2.0), Some((3, 8)), 61), load(None, Some((5, 100)), 62)]);
         assert_eq!((both.percent, both.memory), (Some(13.0), Some((3, 8))));
         assert_eq!((both.percents, both.memories), (HashMap::from([(60, 5.0)]), HashMap::from([(61, 9)])));
+        assert_eq!(both.temp, Some(62.0), "the hottest of those that say it");
         assert_eq!(sum_up(vec![]), Load::default());
     }
 
@@ -495,7 +512,9 @@ mod tests {
         symlink("../card1", root.join("drm/card1-DP-1/device")).unwrap();
         fs::write(root.join("drm/version"), "drm 1.1.0 20060810").unwrap();
         for (file, text) in files {
-            fs::write(root.join("pci").join(file), text).unwrap();
+            let file = root.join("pci").join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
         }
         root
     }
@@ -529,19 +548,39 @@ mod tests {
     }
 
     #[test]
+    fn a_card_with_a_thermometer_says_how_hot_it_is() {
+        let look = |test: &str, files: &[(&str, &str)]| {
+            let root = sys(test, files);
+            let mut graphics = Graphics { cards: cards(&root.join("drm")), ..Default::default() };
+            let temp = graphics.look([].into_iter()).temp;
+            fs::remove_dir_all(root).unwrap();
+            temp
+        };
+        let (edge, inside) = (("hwmon/hwmon3/temp1_input", "46000\n"), ("hwmon/hwmon3/temp2_input", "51000\n"));
+        assert_eq!(look("warm", &[edge, inside]), Some(46.0), "the first one is the card itself");
+        assert_eq!(look("asleep-and-warm", &[edge, ("power/runtime_status", "suspended\n")]), None);
+        assert_eq!(look("only-fans", &[("hwmon/hwmon3/fan1_input", "900\n")]), None);
+        assert_eq!(look("no-thermometer", &[]), None);
+    }
+
+    #[test]
     fn a_card_that_may_sleep_is_not_kept_awake() {
-        let root = sys("may-sleep", &[("gpu_busy_percent", "37\n"), ("power/control", "auto\n")]);
+        let warm = ("hwmon/hwmon3/temp1_input", "46000\n");
+        let root = sys("may-sleep", &[("gpu_busy_percent", "37\n"), ("power/control", "auto\n"), warm]);
         let mut graphics = Graphics { cards: cards(&root.join("drm")), ..Default::default() };
         let mut look = |busy: &str| {
             fs::write(root.join("pci/gpu_busy_percent"), busy).unwrap();
-            graphics.look([].into_iter()).percent
+            fs::write(root.join("pci/hwmon/hwmon3/temp1_input"), busy.replace('\n', "000\n")).unwrap();
+            let load = graphics.look([].into_iter());
+            assert_eq!(load.temp, load.percent, "both are asked together");
+            load.percent
         };
         assert_eq!((look("37\n"), look("90\n")), (Some(37.0), Some(37.0)), "each question keeps it awake for a while");
         fs::write(root.join("pci/power/control"), "on\n").unwrap();
         assert_eq!(look("90\n"), Some(90.0));
         fs::write(root.join("pci/power/control"), "auto\n").unwrap();
         assert_eq!(look("20\n"), Some(90.0));
-        graphics.cards[0].busy = Instant::now().checked_sub(LET_SLEEP).map(|asked| (asked, Some(90.0)));
+        graphics.cards[0].said = Instant::now().checked_sub(LET_SLEEP).map(|asked| (asked, [Some(90.0); 2]));
         assert_eq!(graphics.look([].into_iter()).percent, Some(20.0));
         fs::remove_dir_all(root).unwrap();
     }
@@ -580,13 +619,14 @@ mod tests {
 
     #[test]
     fn an_nvidia_card_says_how_busy_it_is_and_with_whom() {
-        let (root, mut nvidia) = two_cards("busy", "47, 1024, 6141\n[N/A], 2, 8192\n", PROGRAMS);
+        let (root, mut nvidia) = two_cards("busy", "47, 1024, 6141, 50\n[N/A], 2, 8192, [N/A]\n", PROGRAMS);
         let loads = nvidia.look();
         assert_eq!(loads.len(), 2);
         assert_eq!((loads[0].percent, loads[0].memory), (Some(47.0), Some((1024 * MB, 6141 * MB))));
         assert_eq!(loads[0].percents, HashMap::from([(4066, 0.0), (7000, 41.0)]));
         assert_eq!(loads[0].memories, HashMap::from([(4066, 4 * MB), (7000, 980 * MB)]));
         assert_eq!((loads[1].percent, loads[1].memory), (None, Some((2 * MB, 8192 * MB))), "it does not say the use");
+        assert_eq!((loads[0].temp, loads[1].temp), (Some(50.0), None));
         assert_eq!((nvidia.look(), asked(&root)), (loads, 2), "the same for the next 10 s");
         fs::write(root.join("cards"), "0, 1020, 6141\n0, 2, 8192\n").unwrap();
         let loads = later(&mut nvidia);
@@ -600,7 +640,7 @@ mod tests {
 
     #[test]
     fn an_nvidia_card_that_sleeps_is_left_alone() {
-        let (root, mut nvidia) = two_cards("asleep", "47, 1024, 6141\n0, 2, 8192\n", PROGRAMS);
+        let (root, mut nvidia) = two_cards("asleep", "47, 1024, 6141, 50\n0, 2, 8192, 41\n", PROGRAMS);
         let sleep = |state: &str| {
             for card in ["0000:01:00.0", "0000:02:00.0"] {
                 fs::write(root.join(card).join("power/runtime_status"), state).unwrap();

@@ -199,25 +199,26 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: boo
     let s = &ui.reading.snapshot;
     let room = area.width as usize - 2;
     let guest = s.gpu.filter(|_| with_gpu);
-    let title = |temp: Option<f64>, gap| {
-        let temp = temp.map(|temp| degrees(temp, Tone::Cpu, theme));
-        let parts = [Some(in_use("CPU", s.cpu, theme)), temp, guest.map(|gpu| in_use("GPU", gpu, theme))];
-        joined(parts.into_iter().flatten(), gap)
+    let title = |temp: Option<f64>, gpu_temp: Option<f64>, gap| {
+        let [temp, gpu_temp] = [temp, gpu_temp].map(|temp| Some(degrees(temp?, Tone::Cpu, theme)));
+        let guest = guest.map(|gpu| [Some(in_use("GPU", gpu, theme)), gpu_temp]).unwrap_or_default();
+        joined([Some(in_use("CPU", s.cpu, theme)), temp].into_iter().chain(guest).flatten(), gap)
     };
-    let title = on_border([title(s.temp, "  "), title(s.temp, " "), title(None, "  ")], room);
+    let titles =
+        [title(s.temp, s.gpu_temp, "  "), title(s.temp, None, "  "), title(s.temp, None, " "), title(None, None, "  ")];
     let gpu = user(Resource::Gpu, ui, theme).filter(|_| with_gpu);
     let gpu = gpu.map(|user| Span::styled(format!("GPU: {}", user.content), user.style));
     let full = problem(State::Cpu, ui.text.cpu_full, ui, theme);
     let border = border(&full, Tone::Cpu, theme);
     let below = [full, user(Resource::Cpu, ui, theme), gpu].into_iter().flatten().collect();
-    let block = card(title, border).title_bottom(on_border(fewer_and_fewer(below), room));
+    let block = card(on_border(titles, room), border).title_bottom(on_border(fewer_and_fewer(below), room));
     let inner = block.inner(area).inner(Margin::new(1, 0));
     frame.render_widget(block, area);
 
     // Numbered histories when they fit beside the graph, one bar per thread otherwise.
     let rows = inner.height as usize;
     let columns = s.cores.len().div_ceil(rows.max(1));
-    let cell = [20, 18, 15].into_iter().find(|cell| columns * cell <= inner.width as usize * 6 / 10);
+    let cell = [20, 18, 15].into_iter().find(|cell| columns * cell <= inner.width as usize * 65 / 100);
     if let Some(cell) = cell {
         let [left, right] = Layout::horizontal([Constraint::Fill(1), Constraint::Length((columns * cell) as u16)])
             .spacing(1)
@@ -263,7 +264,8 @@ fn cpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme, with_gpu: boo
 fn gpu_card(frame: &mut Frame, area: Rect, ui: &Ui, theme: &Theme) {
     let s = &ui.reading.snapshot;
     let room = area.width as usize - 2;
-    let title = Line::from(in_use("GPU", s.gpu.unwrap_or(0.0), theme));
+    let temp = s.gpu_temp.map(|temp| degrees(temp, Tone::Cpu, theme));
+    let title = joined([in_use("GPU", s.gpu.unwrap_or(0.0), theme)].into_iter().chain(temp), "  ");
     let below = user(Resource::Gpu, ui, theme).map(Line::from);
     let block = card(on_border([title], room), theme.border(Tone::Cpu)).title_bottom(on_border(below, room));
     let inner = block.inner(area).inner(Margin::new(1, 0));

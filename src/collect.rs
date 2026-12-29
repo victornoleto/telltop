@@ -56,6 +56,8 @@ pub struct Snapshot {
     pub gpu: Option<f64>,
     /// Bytes in use and in total of the fullest graphics card with its own memory.
     pub gpu_mem: Option<(u64, u64)>,
+    /// Of the hottest graphics card. Nothing while it sleeps, or without a thermometer.
+    pub gpu_temp: Option<f64>,
     /// Share of the time in which some task waited for the resource, 0 to 100. The worse of the last 10 s and the last
     /// minute, so that a problem shows at once and does not come and go.
     pub cpu_pressure: f32,
@@ -215,7 +217,7 @@ impl Collector {
             self.activity.add(count, disk.average.into(), elapsed.unwrap_or(0.0));
         }
         let load = self.graphics.look(self.known.values().flat_map(|k| &k.graphics));
-        (snapshot.gpu, snapshot.gpu_mem) = (load.percent, load.memory);
+        (snapshot.gpu, snapshot.gpu_mem, snapshot.gpu_temp) = (load.percent, load.memory, load.temp);
         for Known { proc, .. } in self.known.values_mut() {
             let who = Who::Process(proc.pid, proc.start);
             let (before, gpu) = (proc.uses.gpu, load.percents.get(&proc.pid).copied().unwrap_or(0.0));

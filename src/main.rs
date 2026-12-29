@@ -7,6 +7,7 @@ mod disk;
 mod gpu;
 mod group;
 mod names;
+mod sensors;
 mod setup;
 mod sockets;
 mod text;
