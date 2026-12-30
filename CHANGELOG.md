@@ -4,6 +4,10 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 
 ## [Unreleased]
 
+### Fixed
+
+- **VS Code, Opera and other programs built on Chromium have their own row again.** They were counted together as one program called `Chromium`, and closing it would have closed all of them.
+
 ## [0.6.0] - 2026-12-29
 
 Tells you about its own new versions, comes as a package, and knows the light desktops.
