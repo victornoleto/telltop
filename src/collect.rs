@@ -86,6 +86,7 @@ pub struct Disk {
     pub used: u64,
 }
 
+#[derive(Default)]
 struct Known {
     proc: Proc,
     ticks: u64,
@@ -105,6 +106,8 @@ struct Known {
 struct Measured {
     ram: u64,
     swap: u64,
+    /// Shared memory that is not in `ram`, because the kernel does not say how much of it is the share of this process.
+    shared: u64,
     /// Resident pages at that moment.
     rss: u64,
     /// Sample in which it was taken, 0 for never.
@@ -326,12 +329,12 @@ impl Collector {
         queue.sort_unstable_by_key(|k| (k.memory.at != 0, !k.memory.is_off(k.rss), k.memory.at));
         for known in queue {
             if known.memory.at == 0 || start.elapsed() < MEMORY_BUDGET {
-                let (ram, swap) = read_memory(known.proc.pid);
-                known.memory = Measured { ram, swap, rss: known.rss, at: self.sample };
+                known.memory = Measured { rss: known.rss, at: self.sample, ..read_memory(known.proc.pid) };
             }
             known.proc.mem = known.memory.now(known.rss);
             known.proc.swap = known.memory.swap;
         }
+        share(self.known.values_mut());
     }
 
     fn read_cgroups(&mut self) {
@@ -480,14 +483,30 @@ fn read_cgroup(pid: i32) -> String {
     text.lines().find_map(|line| line.strip_prefix("0::")).unwrap_or("").to_string()
 }
 
-/// Bytes in RAM and in swap. The kernel only shows PSS for the user's own processes.
-fn read_memory(pid: i32) -> (u64, u64) {
+/// The kernel only shows PSS for the user's own processes, and not for those that lock themselves in, as the tabs of a
+/// browser do.
+fn read_memory(pid: i32) -> Measured {
     let rollup = fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap_or_default();
-    rollup_memory(&rollup).unwrap_or_else(|| {
-        let kb = |field: Option<u64>| field.unwrap_or(0) * 1024;
-        let status = procfs::process::Process::new(pid).and_then(|p| p.status());
-        status.map_or((0, 0), |s| (kb(s.rssanon) + kb(s.rssshmem), kb(s.vmswap)))
-    })
+    if let Some((ram, swap)) = rollup_memory(&rollup) {
+        return Measured { ram, swap, ..Default::default() };
+    }
+    let Ok(status) = procfs::process::Process::new(pid).and_then(|p| p.status()) else { return Measured::default() };
+    let kb = |field: Option<u64>| field.unwrap_or(0) * 1024;
+    Measured { ram: kb(status.rssanon), swap: kb(status.vmswap), shared: kb(status.rssshmem), ..Default::default() }
+}
+
+/// Counts the shared memory of the processes without PSS. Those of one program mostly share the same, so all of them
+/// together get as much as the one with the most, each in proportion to what it has.
+fn share<'a>(known: impl Iterator<Item = &'a mut Known>) {
+    let mut known: Vec<&mut Known> = known.filter(|k| k.memory.shared > 0).collect();
+    known.sort_unstable_by(|a, b| (&a.proc.cgroup, &a.proc.comm).cmp(&(&b.proc.cgroup, &b.proc.comm)));
+    for same in known.chunk_by_mut(|a, b| a.proc.cgroup == b.proc.cgroup && a.proc.comm == b.proc.comm) {
+        let all: u64 = same.iter().map(|k| k.memory.shared).sum();
+        let most = same.iter().map(|k| k.memory.shared).max().unwrap_or(0);
+        for k in same {
+            k.proc.mem += (k.memory.shared as f64 * most as f64 / all as f64) as u64;
+        }
+    }
 }
 
 /// PSS splits shared memory fairly, in RAM and in swap. Read by hand, because the typed parser builds a map of every
@@ -725,7 +744,7 @@ mod tests {
     #[test]
     fn memory_follows_resident_size_between_measurements() {
         let page = procfs::page_size();
-        let m = Measured { ram: 100 * page, swap: 30 * page, rss: 400, at: 1 };
+        let m = Measured { ram: 100 * page, swap: 30 * page, rss: 400, at: 1, shared: 0 };
         assert_eq!(m.now(400), 130 * page);
         assert_eq!(m.now(450), 180 * page, "what a process adds is almost always its own");
         assert_eq!(m.now(350), 80 * page);
@@ -740,6 +759,31 @@ mod tests {
         assert_eq!(rollup_memory(rollup), Some((100 << 10, 40 << 10)));
         assert_eq!(rollup_memory("Pss:     100 kB\n"), Some((100 << 10, 0)), "a kernel built without swap");
         assert_eq!(rollup_memory("Rss:     900 kB\n"), None);
+    }
+
+    #[test]
+    fn memory_that_locked_processes_share_is_counted_once() {
+        const MB: u64 = 1 << 20;
+        let process = |cgroup: &str, comm: &str, own: u64, shared: u64| Known {
+            proc: Proc { cgroup: cgroup.into(), comm: comm.into(), mem: own * MB, ..Default::default() },
+            memory: Measured { ram: own * MB, shared: shared * MB, ..Default::default() },
+            ..Default::default()
+        };
+        let mut all = [
+            process("/browser", "browser", 100, 800),
+            process("/terminal", "backup", 10, 50),
+            process("/browser", "browser", 200, 800),
+            process("/browser", "browser", 30, 400),
+            process("/browser", "browser", 70, 0),
+            process("/terminal", "tcpdump", 10, 60),
+        ];
+        share(all.iter_mut());
+        let mem = all.each_ref().map(|k| k.proc.mem / MB);
+        assert_eq!(
+            mem,
+            [420, 60, 520, 190, 70, 70],
+            "800 MB once for the browser, and a lone process has all of its own"
+        );
     }
 
     #[test]
