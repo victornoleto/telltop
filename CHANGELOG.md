@@ -7,6 +7,7 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 ### Fixed
 
 - **VS Code, Opera and other programs built on Chromium have their own row again.** They were counted together as one program called `Chromium`, and closing it would have closed all of them.
+- The memory of a browser could show as several times what it was, when the kernel does not say how much of the shared memory belongs to each tab.
 
 ## [0.6.0] - 2026-12-29
 

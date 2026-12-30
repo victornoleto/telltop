@@ -41,9 +41,11 @@ without a unit of systemd: there the session manager, the window manager and wha
 `DESKTOPS` in `src/group.rs` lists them, and nothing on that list can be closed.
 
 **Memory.** PSS for your own processes, because RSS counts shared memory once per process: a browser with 2.5 GB adds up
-to 5.8 GB that way. Reading PSS is slow, so each reading spends up to 2 ms on it and follows RSS in between. Services and
-containers use the numbers of their cgroup. What a program has in swap is part of its number, because closing it frees
-that too. The kernel has what `/proc/meminfo` says that it holds and cannot give back.
+to 5.8 GB that way. Reading PSS is slow, so each reading spends up to 2 ms on it and follows RSS in between. The kernel
+does not give the PSS of processes that lock themselves in, such as the tabs of a browser. There the shared memory of all
+that have the same name and cgroup is counted once, as that of the one with the most. Services and containers use the
+numbers of their cgroup. What a program has in swap is part of its number, because closing it frees that too. The kernel
+has what `/proc/meminfo` says that it holds and cannot give back.
 
 **Ports.** `ss` names the processes of the user. For all others it says in which cgroup a socket was opened, and that is
 enough to find the service. Docker holds the ports of its containers, so `docker ps` says whose they are. Asking takes
