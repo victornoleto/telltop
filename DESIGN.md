@@ -77,7 +77,10 @@ A new theme is one more entry in `src/ui/theme.rs`. The tests say if a step is t
   computed there. A server, a tunnel or a window that was started in a terminal may be in use without any of that.
 - A filter that starts with `:` is about ports. The port then leads the row and is never cut.
 - Programs under 10 MB and 0.5% of CPU share the last row, so that every other row is worth reading. `Enter` shows and
-  hides them, and the filter always finds them. One that keeps something else busy has a row of its own.
+  hides them, and the filter always finds them. One that keeps something else busy has a row of its own. With the lightest
+  first, their row is the first.
+- Every column sorts the list, with a click on its name: numbers from the most, texts from A to Z, and a second click turns
+  it around. An arrow says by which and which way.
 - The weight of a program is memory and CPU. What else it uses is one line in its detail, without what would read as zero.
 - Numbers are right-aligned. Units stay with the number, because memory mixes MB and GB.
 - News, such as what was just closed, stands on the upper border of the list for 6 seconds. It may take the place of how

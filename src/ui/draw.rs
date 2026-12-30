@@ -437,7 +437,13 @@ fn sentences(text: &str, room: usize) -> String {
 fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
     let total = ui.reading.apps.len();
     let t = ui.text;
-    let by = if ui.sort == Sort::Memory { t.by_memory } else { t.by_cpu };
+    let by = match ui.sort {
+        Sort::Name => t.by_name,
+        Sort::What => t.by_what,
+        Sort::Memory => t.by_memory,
+        Sort::Cpu => t.by_cpu,
+        Sort::Weight => t.by_weight,
+    };
     let mut title = vec![Span::styled(format!(" {} ", t.apps), theme.title())];
     if ui.typing || !ui.filter.is_empty() {
         let cursor = if ui.typing { "▏" } else { "" };
@@ -488,21 +494,36 @@ fn app_list(frame: &mut Frame, area: Rect, ui: &mut Ui, theme: &Theme) {
 
     let columns = Columns::for_width(inner.width as usize);
     let [header, list] = Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(inner);
-    let mark = |sort| if ui.sort == sort { "▾" } else { "" };
+    let mark = |sort| match ui.ascending {
+        _ if ui.sort != sort => "",
+        true => "▴",
+        false => "▾",
+    };
     let gap = " ".repeat(GAP);
+    let mut weight = format!("{gap}{}{}", t.weight, mark(Sort::Weight));
+    if Span::raw(&weight).width() > GAP + columns.weight {
+        // The arrow goes into the gap, or it would be cut.
+        weight = format!("{:>GAP$}{}", mark(Sort::Weight), t.weight);
+    }
     let text = format!(
-        "  {:<name$}{gap}{:<what$}{gap}{:>MEM$}{gap}{:>cpu$}{gap}{:<weight$}",
-        t.app,
-        t.what,
+        "  {:<name$}{gap}{:<what$}{gap}{:>MEM$}{gap}{:>cpu$}{weight}",
+        format!("{}{}", t.app, mark(Sort::Name)),
+        format!("{}{}", t.what, mark(Sort::What)),
         format!("{}{}", t.memory, mark(Sort::Memory)),
         format!("CPU{}", mark(Sort::Cpu)),
-        t.weight,
         name = columns.name,
         what = columns.what,
         cpu = columns.spark + CPU,
-        weight = columns.weight,
     );
     frame.render_widget(Paragraph::new(text).style(theme.dim()), header);
+    // Each with the gap before it, so that a click between two of them is not lost.
+    let widths = [columns.name, columns.what, MEM, columns.spark + CPU, columns.weight].map(|width| GAP + width);
+    let mut x = 0;
+    for ((sort, head), (column, width)) in ui.heads.iter_mut().zip(Sort::ALL.into_iter().zip(widths)) {
+        *sort = column;
+        *head = Rect { x: header.x + x, width: width as u16, ..header }.intersection(header);
+        x += width as u16;
+    }
 
     let height = list.height as usize;
     let at = ui.selected.as_ref().and_then(|id| ui.rows.iter().position(|row| row == id)).unwrap_or(0);
@@ -529,7 +550,7 @@ fn app_row(app: &App, ui: &Ui, columns: &Columns, theme: &Theme) -> Line<'static
     let weight = app.weight(ui.reading.snapshot.mem_total);
     let gap = " ".repeat(GAP);
 
-    let what = if label.what.is_empty() { kind_text(app, ui.text) } else { label.what };
+    let what = ui.what(app);
     let width = |text: &str| Span::raw(text).width();
     // How much of the explanation a remark has to leave. That nobody uses it matters more than the explanation.
     let (what, least) = match ui.wanted_ports(app) {
@@ -589,7 +610,7 @@ fn weight_text(weight: Weight, text: &Text) -> (&'static str, &'static str) {
     }
 }
 
-fn kind_text(app: &App, text: &Text) -> String {
+pub fn kind_text(app: &App, text: &Text) -> String {
     let kind = match app.kind {
         Kind::Kernel => text.kind_system,
         Kind::Container => text.kind_container,

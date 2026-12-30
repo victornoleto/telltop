@@ -4,6 +4,10 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- **Sort by any column, both ways.** Click on its name above the list to sort by it, and again to turn the order around. `m` and `c` do the same for memory and CPU.
+
 ## [0.6.0] - 2026-12-29
 
 Tells you about its own new versions, comes as a package, and knows the light desktops.
