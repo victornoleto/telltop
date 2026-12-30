@@ -35,9 +35,10 @@ The screen never waits for the other two.
 | `src/update.rs` | whether there is a newer version, and who may put it in the place of this one |
 
 **Grouping.** The first match wins: kernel threads, container, systemd service, terminal program, desktop app, and the
-group of the parent otherwise. A program started in the terminal of an editor is not the editor. Many desktops open
-everything without a unit of systemd: there the session manager, the window manager and whatever they open are programs of
-their own. `DESKTOPS` in `src/group.rs` lists them, and nothing on that list can be closed.
+group of the parent otherwise. A program started in the terminal of an editor is not the editor. Opera and the apps
+made with Electron call their scope Chromium, so there the name comes from the executable. Many desktops open everything
+without a unit of systemd: there the session manager, the window manager and whatever they open are programs of their own.
+`DESKTOPS` in `src/group.rs` lists them, and nothing on that list can be closed.
 
 **Memory.** PSS for your own processes, because RSS counts shared memory once per process: a browser with 2.5 GB adds up
 to 5.8 GB that way. Reading PSS is slow, so each reading spends up to 2 ms on it and follows RSS in between. Services and
