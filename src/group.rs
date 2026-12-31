@@ -202,6 +202,10 @@ pub const DESKTOPS: [&str; 37] = [
     "weston",
 ];
 
+/// The name that Chromium gives to the scope it opens for itself. What is built on it, such as Opera and the apps made
+/// with Electron, does the same under the same name.
+const CHROMIUM: &str = "org.chromium.Chromium";
+
 pub fn group(procs: &[Proc], cgroups: &Cgroups) -> Vec<App> {
     let by_pid: HashMap<i32, &Proc> = procs.iter().map(|p| (p.pid, p)).collect();
     let desktop = desktop_ids(procs, &by_pid);
@@ -436,11 +440,25 @@ fn desktop_ids<'a>(procs: &'a [Proc], by_pid: &HashMap<i32, &'a Proc>) -> HashMa
         if let Some(root) = root.and_then(|pid| by_pid.get(&pid))
             && let Some((root_id, _)) = parse_desktop(self::leaf(&root.cgroup))
         {
-            id = root_id;
+            id = if root_id == CHROMIUM { built_on_chromium(root, procs) } else { root_id };
         }
         ids.insert(leaf, id);
     }
     ids
+}
+
+/// Which program it is that called its scope Chromium, by the first process in it.
+fn built_on_chromium(root: &Proc, procs: &[Proc]) -> String {
+    let name = program_name(root);
+    if name == "chrome" || name.starts_with("chromium") {
+        return CHROMIUM.into();
+    }
+    if !name.starts_with("electron") {
+        return name;
+    }
+    // The Electron of the system runs any app, and only the scope of the menu entry says which.
+    let mut scopes = procs.iter().filter_map(|p| parse_desktop(leaf(&p.cgroup)));
+    scopes.find(|(id, pid)| *pid == Some(root.pid) && id != CHROMIUM).map_or(name, |(id, _)| id)
 }
 
 /// `app[-<opened by>]-<id>-<random>.scope`, or with `@<random>.service` at the end.
@@ -822,6 +840,34 @@ mod tests {
         assert_eq!(chrome.kind, Kind::Desktop);
         assert_eq!(chrome.pids.len(), 3);
         assert_eq!(chrome.roots, vec![6153]);
+    }
+
+    #[test]
+    fn what_is_built_on_chromium_is_not_chromium() {
+        // Each of them opens a scope with the name of Chromium for its first process.
+        let scope = |pid: i32| format!("{APP}app-org.chromium.Chromium-{pid}.scope");
+        let menu = |name: &str, pid: i32| format!("{APP}app-gnome-{name}-{pid}.scope");
+        let (code, opera) = ("/usr/share/code/code", "/usr/lib/opera-stable/opera");
+        let apps = run(vec![
+            p(100, 1000, "code", &[code], &scope(100)),
+            p(101, 100, "code", &["/usr/share/code/code --type=zygote"], &menu("code", 100)),
+            p(102, 100, "ffmpeg", &["/usr/bin/ffmpeg"], &scope(100)),
+            p(200, 1000, "opera", &[opera], &scope(200)),
+            p(201, 200, "opera", &["/usr/lib/opera-stable/opera --type=zygote"], &menu("opera", 200)),
+            // Opened from a terminal, so that no other scope says what it is.
+            p(300, 900, "slack", &["/usr/lib/slack/slack"], &scope(300)),
+            // Runs with the Electron of the system, which has the name of no program.
+            p(400, 1000, "electron39", &["/usr/lib/electron39/electron39", "/usr/lib/notes.asar"], &scope(400)),
+            p(401, 400, "electron39", &["/usr/lib/electron39/electron39"], &menu("org.example.Notes", 400)),
+            p(500, 1000, "chromium", &["/usr/lib/chromium/chromium"], &scope(500)),
+            p(600, 1000, "chrome", &["/home/ana/chrome-linux/chrome"], &scope(600)),
+        ]);
+        let app = |pid| (app_of(&apps, pid).id.as_str(), app_of(&apps, pid).pids.as_slice());
+        assert_eq!(app(100), ("desktop:code", &[100, 101, 102][..]));
+        assert_eq!(app(200), ("desktop:opera", &[200, 201][..]));
+        assert_eq!(app(300), ("desktop:slack", &[300][..]));
+        assert_eq!(app(400), ("desktop:org.example.Notes", &[400, 401][..]));
+        assert_eq!(app(500), ("desktop:org.chromium.Chromium", &[500, 600][..]), "the browser itself");
     }
 
     #[test]
