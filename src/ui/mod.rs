@@ -13,6 +13,8 @@ pub use format::{clean, fit, lasted, roughly, size, speed};
 pub use headline::headline;
 pub use theme::{Theme, Tone};
 
+use format::alphabetical;
+
 use crate::actions::{Me, Target, Verdict, verdict};
 use crate::ai::{Diagnosis, Suggestion};
 use crate::collect::Snapshot;
@@ -47,8 +49,20 @@ pub struct Reading {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sort {
+    Name,
+    What,
     Memory,
     Cpu,
+    Weight,
+}
+
+impl Sort {
+    /// From left to right, as the columns are.
+    pub const ALL: [Sort; 5] = [Sort::Name, Sort::What, Sort::Memory, Sort::Cpu, Sort::Weight];
+
+    fn is_text(self) -> bool {
+        matches!(self, Sort::Name | Sort::What)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -191,6 +205,8 @@ pub struct Ui {
     ports: HashMap<String, Vec<u16>>,
     pub view: View,
     pub sort: Sort,
+    /// True for the lightest first, or from A to Z.
+    pub ascending: bool,
     pub filter: String,
     /// True while the filter is being typed.
     pub typing: bool,
@@ -205,6 +221,8 @@ pub struct Ui {
     pub scroll: usize,
     /// Where the rows were last drawn, to match mouse clicks.
     pub list_area: Rect,
+    /// The same for the names of the columns that sort the list.
+    pub heads: [(Sort, Rect); 5],
     /// Where the items of the menu or the options were last drawn.
     spots: Vec<Rect>,
     pub detail_scroll: usize,
@@ -235,6 +253,7 @@ impl Ui {
             ports: HashMap::new(),
             view: View::List,
             sort: Sort::Memory,
+            ascending: false,
             filter: String::new(),
             typing: false,
             history: History::default(),
@@ -244,6 +263,7 @@ impl Ui {
             selected: None,
             scroll: 0,
             list_area: Rect::default(),
+            heads: Sort::ALL.map(|sort| (sort, Rect::default())),
             spots: Vec::new(),
             detail_scroll: 0,
             held_until: None,
@@ -367,22 +387,28 @@ impl Ui {
         let place: HashMap<&str, usize> = self.rows.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
         let place = |id: &str| place.get(id).copied().filter(|_| held);
         let ordered = |mut apps: Vec<&App>| -> Vec<String> {
-            apps.sort_by(|a, b| {
-                let by_value = match self.sort {
-                    Sort::Memory => b.mem.cmp(&a.mem),
-                    Sort::Cpu => b.cpu.total_cmp(&a.cpu),
-                };
-                by_value.then_with(|| a.id.cmp(&b.id))
-            });
+            // Stable sorts: those that are the same in the column keep the order of their ids, whichever way it goes.
+            apps.sort_by(|a, b| if self.ascending { a.id.cmp(&b.id) } else { b.id.cmp(&a.id) });
+            match self.sort {
+                Sort::Name => apps.sort_by_cached_key(|app| alphabetical(&self.label(app).name)),
+                Sort::What => apps.sort_by_cached_key(|app| alphabetical(&self.what(app))),
+                Sort::Memory => apps.sort_by_key(|app| app.mem),
+                Sort::Cpu => apps.sort_by(|a, b| a.cpu.total_cmp(&b.cpu)),
+                // Most programs have the same word there, so the memory decides among them.
+                Sort::Weight => apps.sort_by_key(|app| (app.weight(self.reading.snapshot.mem_total), app.mem)),
+            }
+            if !self.ascending {
+                apps.reverse();
+            }
             // Stable sort: rows that are new here keep their order and go last.
             apps.sort_by_key(|app| place(&app.id).unwrap_or(usize::MAX));
             apps.into_iter().map(|app| app.id.clone()).collect()
         };
 
-        // Light programs share one row, except the one in use and those that were above it a moment ago.
-        let header = self.rows.iter().position(|id| id == LIGHT).unwrap_or(usize::MAX);
+        // Light programs share one row, except the one in use and those that had their own a moment ago.
+        let was_light = |id: &str| self.light.iter().flat_map(|light| &light.parts).any(|part| part.key == id);
         let stays = |app: &App| {
-            (!self.unfolded && current.as_ref() == Some(&app.id)) || place(&app.id).is_some_and(|at| at < header)
+            (!self.unfolded && current.as_ref() == Some(&app.id)) || (place(&app.id).is_some() && !was_light(&app.id))
         };
         let listed: Vec<&App> = self.reading.apps.iter().filter(|a| self.matches(a)).collect();
         let (light, heavy): (Vec<&App>, Vec<&App>) = listed.iter().partition(|app| app.is_light() && !stays(app));
@@ -390,7 +416,12 @@ impl Ui {
         let group = gathered.then(|| gather(&light));
         let rows = if gathered {
             let light = if self.unfolded { ordered(light) } else { Vec::new() };
-            ordered(heavy).into_iter().chain([LIGHT.to_string()]).chain(light).collect()
+            let light = [LIGHT.to_string()].into_iter().chain(light);
+            if self.ascending && !self.sort.is_text() {
+                light.chain(ordered(heavy)).collect()
+            } else {
+                ordered(heavy).into_iter().chain(light).collect()
+            }
         } else {
             ordered(listed)
         };
@@ -584,7 +615,12 @@ impl Ui {
             MouseEventKind::ScrollUp => self.step(-3, now),
             MouseEventKind::ScrollDown => self.step(3, now),
             MouseEventKind::Down(MouseButton::Left) if self.view == View::List => {
-                if !self.list_area.contains((mouse.column, mouse.row).into()) {
+                let at = (mouse.column, mouse.row).into();
+                if let Some((sort, _)) = self.heads.iter().find(|(_, head)| head.contains(at)) {
+                    self.sort_by(*sort, now);
+                    return Action::None;
+                }
+                if !self.list_area.contains(at) {
                     return Action::None;
                 }
                 let at = self.scroll + (mouse.row - self.list_area.y) as usize;
@@ -668,7 +704,9 @@ impl Ui {
         self.detail_pid = line.checked_sub(1).map(|at| pids[at]);
     }
 
+    /// The heaviest first or from A to Z, and the other way around when the list is already sorted by it.
     fn sort_by(&mut self, sort: Sort, now: Instant) {
+        self.ascending = if self.sort == sort { !self.ascending } else { sort.is_text() };
         self.sort = sort;
         self.moved = false;
         self.rearrange(now);
@@ -825,6 +863,12 @@ impl Ui {
             Label { name: clean(name), ..Default::default() }
         })
     }
+
+    /// What a program is, or what little is known about it when nothing explains it.
+    pub fn what(&self, app: &App) -> String {
+        let what = self.label(app).what;
+        if what.is_empty() { draw::kind_text(app, self.text) } else { what }
+    }
 }
 
 /// The light programs as one, with a part for each. Give the heaviest first.
@@ -914,6 +958,90 @@ pub mod tests {
         assert_eq!(ui.rows, ["program:a", "program:c", "program:b"]);
         press(&mut ui, KeyCode::Char('m'), now);
         assert_eq!(ui.rows, ["program:b", "program:c", "program:a"]);
+    }
+
+    #[test]
+    fn the_same_key_again_turns_the_order_around() {
+        let (mut ui, now) =
+            started(vec![app("program:a", 10, 9.0), app("program:b", 900, 0.0), app("program:c", 50, 3.0)]);
+        press(&mut ui, KeyCode::Char('m'), now);
+        assert_eq!(ui.rows, ["program:a", "program:c", "program:b"]);
+        assert!(screen(&mut ui, 100, 30).contains("Memory▴"));
+        press(&mut ui, KeyCode::Char('m'), now);
+        assert_eq!(ui.rows, ["program:b", "program:c", "program:a"]);
+        assert!(screen(&mut ui, 100, 30).contains("Memory▾"));
+        press(&mut ui, KeyCode::Char('m'), now);
+        press(&mut ui, KeyCode::Char('c'), now);
+        assert_eq!(ui.rows, ["program:a", "program:c", "program:b"], "another column starts with the heaviest");
+        press(&mut ui, KeyCode::Char('c'), now);
+        assert_eq!(ui.rows, ["program:b", "program:c", "program:a"]);
+    }
+
+    #[test]
+    fn a_click_on_the_name_of_a_column_sorts_by_it_and_another_turns_it_around() {
+        for width in [60, 72, 100, 160] {
+            // In the order of their weight, which is not that of any other column.
+            let (mut ui, now) =
+                started(vec![app("program:a", 50, 9.0), app("program:b", 900, 0.0), app("program:c", 60, 3.0)]);
+            for (id, name, what) in [("a", "Zebra", "Calls"), ("b", "Álbum", "Pictures"), ("c", "editor", "Books")] {
+                let label = Label { name: name.into(), what: what.into(), ..Default::default() };
+                ui.labels.insert(format!("program:{id}"), label);
+            }
+            let columns = [
+                ("App", ["bca", "acb"], '▴'),
+                ("What it is", ["cab", "bac"], '▴'),
+                ("Memory", ["bca", "acb"], '▾'),
+                ("CPU", ["acb", "bca"], '▾'),
+                ("Weight", ["abc", "cba"], '▾'),
+            ];
+            for (name, orders, first) in columns {
+                for (order, mark) in orders.into_iter().zip([first, if first == '▴' { '▾' } else { '▴' }]) {
+                    let head = |text: &str| {
+                        let is_head = |l: &&str| l.contains("What it is") && l.contains("Weight");
+                        text.lines().enumerate().find(|(_, l)| is_head(l)).map(|(y, l)| (y, l.to_string())).unwrap()
+                    };
+                    let (row, line) = head(&screen(&mut ui, width, 30));
+                    // The first character of a line is a quotation mark.
+                    let column = line[..line.find(name).unwrap()].chars().count() as u16 - 1;
+                    let kind = MouseEventKind::Down(MouseButton::Left);
+                    ui.mouse(MouseEvent { kind, column, row: row as u16, modifiers: KeyModifiers::NONE }, now);
+                    let rows: String = ui.rows.iter().map(|id| id.trim_start_matches("program:")).collect();
+                    assert_eq!(rows, order, "{name} at {width}");
+                    let (_, line) = head(&screen(&mut ui, width, 30));
+                    // Without room after it, the arrow of the last column is before its name.
+                    let marked = [format!("{name}{mark}"), format!("{mark}{name}")];
+                    assert!(line.contains(&marked[0]) || width < 74 && line.contains(&marked[1]), "{width}: {line}");
+                    assert_eq!(line.matches(['▴', '▾']).count(), 1, "{line}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_light_programs_stay_last_in_the_alphabet() {
+        let (mut ui, now) = started(mixed());
+        ui.sort_by(Sort::Name, now);
+        assert_eq!(ui.rows, ["program:big", "program:busy", LIGHT]);
+        ui.sort_by(Sort::Name, now);
+        assert_eq!(ui.rows, ["program:busy", "program:big", LIGHT]);
+    }
+
+    #[test]
+    fn the_light_programs_come_first_when_the_lightest_do() {
+        let (mut ui, now) = started(mixed());
+        press(&mut ui, KeyCode::Char('m'), now);
+        assert_eq!(ui.rows, [LIGHT, "program:busy", "program:big"]);
+        press(&mut ui, KeyCode::Enter, now);
+        assert_eq!(ui.rows, [LIGHT, "program:b", "program:a", "program:busy", "program:big"]);
+
+        // While the user moves, neither one that gets light nor one that was light changes places.
+        press(&mut ui, KeyCode::Down, now);
+        let mut calm = mixed();
+        calm[1].cpu = 0.0;
+        ui.update(reading(calm.clone()), now + Duration::from_secs(1));
+        assert_eq!(ui.rows, [LIGHT, "program:b", "program:a", "program:busy", "program:big"]);
+        ui.update(reading(calm), now + Duration::from_secs(20));
+        assert_eq!(ui.rows, [LIGHT, "program:b", "program:busy", "program:a", "program:big"]);
     }
 
     #[test]

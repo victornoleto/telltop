@@ -56,6 +56,21 @@ pub fn listed(items: &[String], t: &Text) -> String {
     }
 }
 
+/// For sorting as a person would: `Área` is next to `Arquivo`, and capitals do not come first.
+pub fn alphabetical(text: &str) -> String {
+    let plain = |c: char| match c {
+        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        'ñ' => 'n',
+        other => other,
+    };
+    text.to_lowercase().chars().map(plain).collect()
+}
+
 /// Removes what a hostile process name or AI answer could use to drive the terminal or reorder the text around it.
 pub fn clean(text: &str) -> String {
     let harmless = |c: &char| {
