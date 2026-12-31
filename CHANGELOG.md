@@ -4,9 +4,13 @@ What changed in each version of telltop, newest first. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-30
+
+Sorts by any column, and tells the programs built on Chromium apart.
+
 ### Added
 
-- **Sort by any column, both ways.** Click on its name above the list to sort by it, and again to turn the order around. `m` and `c` do the same for memory and CPU.
+- **Sort by any column, both ways.** Click on its name above the list to sort by it, and again to turn the order around. `m` and `c` do the same for memory and CPU. ([#8](https://github.com/victornoleto/telltop/issues/8))
 
 ### Fixed
 
@@ -131,7 +135,8 @@ The first version.
 - **Closes programs safely.** It says what you lose, asks first, and refuses what would take your session down.
 - **Three languages and eight themes.** English, português and español. No theme says anything by colour alone.
 
-[Unreleased]: https://github.com/victornoleto/telltop/compare/v0.6.0...main
+[Unreleased]: https://github.com/victornoleto/telltop/compare/v0.7.0...main
+[0.7.0]: https://github.com/victornoleto/telltop/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/victornoleto/telltop/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/victornoleto/telltop/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/victornoleto/telltop/compare/v0.3.0...v0.4.0
